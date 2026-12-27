@@ -161,6 +161,7 @@ export {
   InMemoryTraceSink,
   isTraceReader,
   type InMemoryTraceSinkOptions,
+  type TraceQueryOptions,
   type TraceReader,
   type TraceSink,
 } from './trace/sinks.js';

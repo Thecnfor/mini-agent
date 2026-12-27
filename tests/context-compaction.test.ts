@@ -5,7 +5,9 @@ import {
   computeEffectiveWaterMarks,
   groupIntoAtomicTurns,
   maskOldObservations,
+  sliceAfterCompaction,
 } from '../src/context/compactor.js';
+import { ContextEngine } from '../src/context/engine.js';
 import { GptTokenEstimator } from '../src/context/tokenizer.js';
 import type { MemoryProvider } from '../src/context/memory.js';
 import { StubLLMProvider } from './helpers/stub-llm.js';
@@ -269,5 +271,119 @@ describe('Context engineering, prefix stability, memory placement, and compactio
     if (synthetic?.role === 'tool') {
       expect(synthetic.errorCode).toBe('INTERRUPTED');
     }
+  });
+
+  it('skips synthetic syn_* messages when choosing compaction upToMessageId anchor', async () => {
+    const msgs: StoredMessage[] = [
+      { id: 'u1', turnId: 't1', role: 'user', content: 'old question '.repeat(30), timestamp: '2026-01-01T00:00:00Z' },
+      {
+        id: 'a1',
+        turnId: 't1',
+        role: 'assistant',
+        content: '',
+        toolCalls: [{ id: 'c1', name: 'weather', arguments: '{}' }],
+        timestamp: '2026-01-01T00:00:01Z',
+      },
+      // Missing tool response -> sanitizeToolCallPairs injects syn_a1_c1
+      { id: 'u2', turnId: 't2', role: 'user', content: 'follow up', timestamp: '2026-01-01T00:01:00Z' },
+      { id: 'a2', turnId: 't2', role: 'assistant', content: 'ok', timestamp: '2026-01-01T00:01:01Z' },
+    ];
+
+    const res = await compactIfNeeded({
+      messages: msgs,
+      todos: [],
+      systemPrompt: 'sys',
+      tools: [],
+      llmProvider: new StubLLMProvider([{ content: 'summary' }]),
+      tokenizer: new GptTokenEstimator(),
+      config: {
+        contextBudgetTokens: 1200,
+        highWaterMarkRatio: 0.75,
+        lowWaterMarkRatio: 0.35,
+        minKeptTurns: 1,
+        keepRecentFullTurns: 1,
+        maskThresholdChars: 240,
+        mode: 'rule',
+      },
+      force: true,
+    });
+
+    expect(res.compaction).toBeDefined();
+    expect(res.compaction!.upToMessageId.startsWith('syn_')).toBe(false);
+    expect(res.compaction!.upToMessageId).toBe('a1');
+    expect(res.compaction!.compactedCount).toBe(2);
+
+    const after = sliceAfterCompaction(msgs, res.compaction);
+    expect(after.map((m) => m.id)).toEqual(['u2', 'a2']);
+  });
+
+  it('keeps prefixHash stable across Turn 1 reasoning steps and Turn 2 stripping until checkpoint', () => {
+    const engine = new ContextEngine({
+      systemPrompt: 'static sys',
+      tools: makeRegistry().getSchemas(),
+      retainReasoningInTurn: true,
+    });
+
+    const baseState = {
+      sessionId: 's-hash',
+      userId: 'u1',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      version: 1,
+      todos: [],
+      nextTodoSeq: 1,
+      maskedMessageIds: [] as string[],
+      messages: [
+        { id: 'u1', turnId: 't1', role: 'user' as const, content: 'hello', timestamp: '2026-01-01T00:00:00Z' },
+      ],
+    };
+
+    const t1s1 = engine.build({ state: baseState, currentTurnId: 't1' });
+
+    baseState.messages.push(
+      {
+        id: 'a1',
+        turnId: 't1',
+        role: 'assistant' as const,
+        thinking: 'internal reasoning',
+        content: 'answer',
+        timestamp: '2026-01-01T00:00:01Z',
+      } as StoredMessage,
+    );
+    const t1s2 = engine.build({ state: baseState, currentTurnId: 't1' });
+
+    baseState.messages.push({
+      id: 'u2',
+      turnId: 't2',
+      role: 'user' as const,
+      content: 'follow up',
+      timestamp: '2026-01-01T00:00:02Z',
+    });
+    const t2s1 = engine.build({ state: baseState, currentTurnId: 't2' });
+
+    expect(t1s1.prefixHash).toBe(t1s2.prefixHash);
+    expect(t1s2.prefixHash).toBe(t2s1.prefixHash);
+
+    baseState.maskedMessageIds.push('tool_old');
+    const afterMask = engine.build({ state: baseState, currentTurnId: 't2' });
+    expect(afterMask.prefixHash).not.toBe(t2s1.prefixHash);
+
+    const afterCompaction = engine.build({
+      state: {
+        ...baseState,
+        latestCompaction: {
+          id: 'cmp_1',
+          timestamp: '2026-01-01T00:00:03Z',
+          upToMessageId: 'a1',
+          summary: 'compacted summary',
+          compactedCount: 2,
+          tokensBefore: 100,
+          tokensAfter: 50,
+          strategy: 'rule_fallback',
+        },
+      },
+      currentTurnId: 't2',
+    });
+    expect(afterCompaction.prefixHash).not.toBe(afterMask.prefixHash);
   });
 });

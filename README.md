@@ -10,6 +10,8 @@
 
 `src/` 目录不含 MockProvider 或硬编码密钥。填入一个 `LLM_API_KEY` 即可使用全部 6 个内置工具：
 
+> **评审快速导航**：[系统架构 (§2–§5)](#2-系统架构) · [AI Prompt 与问题解决记录](docs/ai-workflow-log.md) · [基准与实测结果](docs/benchmarks.md)
+
 - **联网搜索 (`search`)**：DeepSeek 配置下复用同一把 Key 调用 `/v1/tools/search`，失败自动回退 DuckDuckGo HTML → Wikipedia；输出自动包裹 `<untrusted_tool_output>` 防注入边界。
 - **实时天气 (`weather`)**：接入免 Key Open-Meteo Geocoding + Forecast API，区分 `NOT_FOUND` 与可重试 `UPSTREAM_TRANSIENT`。
 - **安全计算 (`calculator`)**：`mathjs` 解析后走 AST 节点/函数/符号白名单求值；保留精确安全整数，不因 `toPrecision(12)` 截断。
@@ -33,7 +35,7 @@ pnpm cli
 首次运行 `pnpm cli` 时，若无 `LLM_API_KEY` 环境变量且尚无加密配置，会进入配置向导：
 
 - 支持多套 Profile（DeepSeek、OpenAI、自定义 OpenAI 兼容接口），随时用 `/config` 切换、新增或删除。
-- 保存时通过 `conf` 写入 `./data/config.enc.json`（权限 `0600`，`data/` 已在 `.gitignore` 忽略）。
+- 保存时通过 `conf` 写入 `./data/config.enc.json`（权限 `0600`，`data/` 已在 `.gitignore` 忽略）。密钥由本机主机名、用户名与目录路径派生，定位为本机防明文落盘与防误提交；生产部署可替换为 OS Keychain 或 KMS。
 - 已有加密配置文件解密失败时直接报错，不会静默覆盖原有配置。
 - 仍支持通过环境变量 `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` 临时覆盖。
 
@@ -115,7 +117,7 @@ flowchart LR
 | `src/context/sqlite-memory.ts` | SQLite FTS5 外部内容表 + `INSERT`/`DELETE` 触发器同步 + 中文 bigram/英文预切词 `bm25()` 排序 |
 | `src/tools/executor.ts` | 屏障分段并发调度、`p-timeout` + `AbortSignal.any` 超时、`p-retry` 有界抖动重试、三级幂等与 `AMBIGUOUS_OUTCOME` 保护 |
 | `src/tools/idempotency.ts` | `IdempotencyStore` 接缝（`lru-cache` 内存 TTL 缓存与 SQLite `idempotency_keys` 持久化台账） |
-| `src/trace/sqlite-store.ts` | 持久化 Trace 瀑布流，重启后可直接回放历史轮次 Span |
+| `src/trace/sqlite-store.ts` | 持久化 Trace 瀑布流，支持 `(user_id, session_id)` 复合索引隔离，重启后可直接回放历史轮次 Span |
 | `src/llm/openai-provider.ts` | SSE 流式解析、跨 chunk `<think>` 拆分、同轮 `reasoning_content` 保留（自动识别推理模型）、记忆化降级 `stream_options` 与 `tool_choice: 'none'`、兼容 OpenAI `cached_tokens` 与 DeepSeek `prompt_cache_hit_tokens` |
 | `src/cli/hooks/` | 从原 1,424 行 `App.tsx` 拆出 `useAgentController` 与 `useSlashCommands`，统一配置切换前中止旧锁轮次与会话重命名/删除状态清理 |
 
@@ -165,7 +167,7 @@ flowchart LR
 ## 6. 目录
 
 - 核心源码：[src/](src/)（入口 [src/index.ts](src/index.ts)、Runtime [src/runtime/agent.ts](src/runtime/agent.ts)、上下文引擎 [src/context/engine.ts](src/context/engine.ts)、提示词目录 [src/prompts/catalog.ts](src/prompts/catalog.ts)、工具管线 [src/tools/executor.ts](src/tools/executor.ts)、CLI [src/cli/](src/cli/)）
-- 自动化测试：[tests/](tests/)（15 个离线测试套件 + 1 个可选真实 API 冒烟测试 + `tests/bench/` 基准测试）
+- 自动化测试：[tests/](tests/)（15 个离线测试套件 / 67 passed + 1 个可选真实 API 冒烟测试 + `tests/bench/` 基准测试）
 - 基准与实测结果：[docs/benchmarks.md](docs/benchmarks.md)
 - AI 协作与问题解决记录：[docs/ai-workflow-log.md](docs/ai-workflow-log.md)
 - 开源协议：[MIT](LICENSE)

@@ -270,8 +270,10 @@ export class AgentRuntime {
     return this.contextEngine.inspect(state, sessionId, this.toolRegistry.isFrozen());
   }
 
-  getTraceSpans(sessionId: string): TraceSpan[] {
-    return this.traceReader ? this.traceReader.getBySession(sessionId) : [];
+  getTraceSpans(sessionId: string, userId?: string): TraceSpan[] {
+    return this.traceReader
+      ? this.traceReader.getBySession(sessionId, userId ? { userId } : undefined)
+      : [];
   }
 
   async listMemories(userId: string): Promise<StoredMemoryEntry[]> {
@@ -303,8 +305,10 @@ export class AgentRuntime {
     if (!this.sessionStore.renameSession) {
       throw new AgentError('STORAGE_ERROR', 'Session store does not support renaming.');
     }
-    await this.sessionLock.run(userId, oldSessionId, undefined, async () => {
-      await this.sessionLock.run(userId, newSessionId, undefined, async () => {
+    const [firstLock, secondLock] =
+      oldSessionId < newSessionId ? [oldSessionId, newSessionId] : [newSessionId, oldSessionId];
+    await this.sessionLock.run(userId, firstLock, undefined, async () => {
+      await this.sessionLock.run(userId, secondLock, undefined, async () => {
         await this.sessionStore.renameSession!(userId, oldSessionId, newSessionId);
       });
     });

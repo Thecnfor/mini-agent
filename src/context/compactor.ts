@@ -293,9 +293,25 @@ export async function compactIfNeeded(input: CompactCheckInput): Promise<Compact
 
   const droppedTurns = turns.slice(0, dropCount);
   const keptTurns = turns.slice(dropCount);
-  const lastDroppedTurn = droppedTurns[droppedTurns.length - 1]!;
-  const lastDroppedMsg = lastDroppedTurn[lastDroppedTurn.length - 1]!;
-  const compactedCount = droppedTurns.reduce((sum, turn) => sum + turn.length, 0);
+  const persistedIds = new Set(messages.map((m) => m.id));
+  let lastDroppedMsg: StoredMessage | undefined;
+  for (let t = droppedTurns.length - 1; t >= 0 && !lastDroppedMsg; t--) {
+    const turn = droppedTurns[t]!;
+    for (let m = turn.length - 1; m >= 0; m--) {
+      const candidate = turn[m]!;
+      if (!candidate.id.startsWith('syn_') && persistedIds.has(candidate.id)) {
+        lastDroppedMsg = candidate;
+        break;
+      }
+    }
+  }
+  if (!lastDroppedMsg) {
+    return maskCheckpoint ? { maskCheckpoint } : {};
+  }
+  const compactedCount = droppedTurns.reduce(
+    (sum, turn) => sum + turn.filter((m) => persistedIds.has(m.id)).length,
+    0,
+  );
 
   let summary = '';
   let strategy: 'llm' | 'rule_fallback' = 'rule_fallback';

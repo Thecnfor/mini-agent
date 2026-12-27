@@ -34,7 +34,7 @@
 
 ## 3. 测试覆盖
 
-当前离线测试共 15 个套件（62 passed / 1 skipped），重点补齐的 4 个文件：
+当前离线测试共 15 个套件（67 passed / 1 skipped），重点覆盖：
 
 - `tests/openai-provider.test.ts`：覆盖 SSE 分片工具调用重组、DeepSeek `prompt_cache_hit_tokens`、OpenAI `cached_tokens`、`stream_options` 与 `tool_choice: 'none'` 记忆化降级、429/5xx 可重试错误映射。
 - `tests/idempotency-and-aci.test.ts`：覆盖屏障分段因果调度（`[todo.add, todo.list]`）、`natural` 瞬态重试、`non_idempotent` 超时返回 `AMBIGUOUS_OUTCOME` 零重试、`SqliteIdempotencyStore` 跨实例去重回放、`<untrusted_tool_output>` 隔离与头尾截断。
@@ -52,7 +52,29 @@
    - 首轮 A3 紧凑预算基准（`budget=2400`）因固定前缀（~2,048 tokens）已占 85%，导致 `lowWaterMark` 永远不可达而每轮重复压缩。
    - 改为按 `dynamicBudget = budget - fixedTokens` 计算有效高低水位，补充 Phase A 提前收口条件与 Phase B 无缩减防抖（`tokensAfter >= tokensAfterMask` 时跳过），并在 `InspectorDeck` 显示 `预算偏紧` 提示。
 
-## 5. 基准测试与文档
+## 5. AI 协作工作流与关键 Prompt / 纠偏记录
+
+在开发与迭代 `mini-agent` 时，我没有把需求整段甩给 AI 生成后直接合入，而是采用 **“约束先行 → 不变量审计 → 压测证伪 → 人工纠偏收敛”** 的协作闭环。下面记录 4 组关键的 Prompt 策略与真实纠偏案例：
+
+| 场景 | 关键 Prompt 约束 / 问法 | AI 初版产出问题 / 盲区 | 人工纠偏与验证结果 |
+| :--- | :--- | :--- | :--- |
+| **1. 核心 Runtime 边界设计** | “从零实现 TypeScript Agent Harness，禁止任何 Agent 框架；`openai` SDK 只作 thin transport；列出哪些信息放 system、哪些放 user 尾部、哪些跨轮剥离。” | 初版倾向把时间戳、实时待办和召回记忆直接拼进 system prompt，并每轮原地 mask 旧工具输出。 | 按 Prefix KV Cache 不变量拆出三处隐性击穿，冻结 `PromptCatalog` 与排序工具 Schema，改为检查点压缩 + 首轮持久化记忆；真实 100 轮缓存命中率稳定在 **97.97%**。 |
+| **2. ACI 工具与幂等安全** | “以并发批处理和网络超时为假设审查 `ToolExecutor`：当 `[todo.add, todo.list]` 同批调用、或写工具超时时会出现什么副作用？” | 初版把所有 `read` 提前到 `write` 前并发，导致同批读到旧状态；写工具仅用一个 `idempotent` 布尔值，超时后仍标为可重试。 | 改为屏障分段因果调度 + 三级幂等分类（`natural / keyed / non_idempotent`）+ `IdempotencyStore` 锁保护 + `AMBIGUOUS_OUTCOME (retryable: false)`。 |
+| **3. 存储层压测驱动重构** | “基于真实 100 轮串行压测耗时曲线定位瓶颈，给出零原生编译依赖的替代方案与验证标准。” | 早期 JSONL 存储每次带 `expectedVersion` 的 `append` 全量重放文件，T1–10 平均 `1.53ms` 退化到 T91–100 平均 `4.69ms`（$O(N^2)$ 写放大）。 | 切换为 Node 原生 `node:sqlite` WAL + 原子 `UPDATE ... WHERE version=?` CAS + FTS5 `bm25()` 触发器同步，并引入 `lru-cache` / `p-timeout` / `p-retry` 取代手写基建。 |
+| **4. 面试级深审与误绿测试排查** | “逐行对照笔试要求审查 `src/` 和 `tests/`：重点找崩溃恢复边界、多用户串数据风险、错误码自相矛盾和‘碰巧通过’的误绿测试。” | 挖掘出压缩锚点 `syn_*` 失效、Trace 查询漏 `user_id`、`keyed` 写超时状态矛盾、`runtime-loop.test.ts` 误绿单测等 6 项隐蔽问题。 | 全部最小范围修复并补齐专项回归测试（62 → **67 passed**），复跑 `bench:live` 与 1,000 轮规模压测全绿确认。 |
+
+## 6. 第三轮深度审计与压测复验（2026-12-27）
+
+本轮修复的 6 项真实代码问题：
+
+1. **压缩锚点跳过合成消息 `syn_*`**：`src/context/compactor.ts` 此前在 `sanitizeToolCallPairs()` 后取 `lastDroppedTurn` 最后一条消息作为 `upToMessageId`；若旧轮崩溃留下未闭合工具调用，会把内存态 `syn_*` ID 落盘，导致后续 `sliceAfterCompaction` 失配（`findIndex === -1`）而让压缩永久失效。现改为倒序跳过 `syn_*` 取真实持久化消息 ID，并按真实持久化消息计 `compactedCount`。
+2. **Trace 查询多用户隔离（Schema v2）**：`src/trace/sinks.ts` / `sqlite-store.ts` / `agent.ts` / `useAgentController.ts` 扩展向后兼容的 `{ userId?, limit? }` 查询选项，避免 `user-a` 和 `user-b` 同用 `window-1` 时串数据；`src/storage/sqlite.ts` 升级 `SCHEMA_VERSION = 2` 并新增复合索引 `idx_trace_spans_user_session`，同时把 `SqliteTraceStore` 的 `limit` 上限放宽至 `100_000` 以完整支撑压测统计。
+3. **`keyed` 写工具超时保守语义**：`src/tools/executor.ts` 对 `sideEffect === 'write' && idempotency === 'keyed'` 仅在明确未提交的 `UPSTREAM_TRANSIENT` 时自动重试；遇 `TOOL_TIMEOUT` 不盲目重试，保留 `in_progress` 锁并返回 `AMBIGUOUS_OUTCOME (retryable: false)`，防止模型误解 `retryable: true` 后换新键导致重复写入。
+4. **修正误绿单元测试**：`tests/runtime-loop.test.ts` 中熔断收尾异常测试原判断 `req.tools.length === 0`，在保留冻结 `tools` + `toolChoice: 'none'` 后永不命中；现改为判断 `req.toolChoice === 'none'` 并断言 `synthAttempted === true`。
+5. **`renameSession` 规范锁序防死锁**：`src/runtime/agent.ts` 对 `oldSessionId` / `newSessionId` 按字典序先后加锁，消除 `busyPolicy: 'queue'` 下并发互换重命名的死锁窗口。
+6. **`prefixHash` 锚点稳定化**：`src/context/engine.ts` 不再对前 3 条动态消息整体哈希，而是锚定在 `staticPrefixHash + latestCompaction + maskedMessageIds + 首条 user 消息`，确保无压缩时从 Turn 1 到 Turn N 保持恒定。
+
+## 7. 基准测试与文档
 
 - 基准全部放在 `tests/bench/`，由 `vitest.bench.config.ts` 单独运行，普通 `pnpm test` 不执行。
 - 覆盖三类：真实 API 串行百轮、真实 API 10 会话并发、确定性 10,000 轮 / 500k 上下文压力。

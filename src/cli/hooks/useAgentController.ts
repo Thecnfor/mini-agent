@@ -971,7 +971,7 @@ export function useAgentController(opts: UseAgentControllerOptions) {
     activeLive: liveBySession[sessionId] ?? createIdleLiveState(maxSteps),
     activeQueue: queuedBySession[sessionId] ?? [],
     activeRecalled: recalledBySession[sessionId] ?? [],
-    traceSpans: bundle ? bundle.agent.getTraceSpans(sessionId) : [],
+    traceSpans: bundle ? bundle.agent.getTraceSpans(sessionId, config.userId) : [],
     appendSessionEntries,
     switchSession,
     runUserPrompt,

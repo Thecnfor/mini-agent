@@ -341,9 +341,12 @@ export class ToolExecutor {
       }
     }
 
+    const isKeyedWrite =
+      classification.sideEffect === 'write' && classification.idempotency === 'keyed';
+
     const isRetryableError = (err: unknown): boolean => {
       if (classification.idempotency === 'non_idempotent') return false;
-      if (err instanceof AgentError && err.code === 'TOOL_TIMEOUT') return true;
+      if (err instanceof AgentError && err.code === 'TOOL_TIMEOUT') return !isKeyedWrite;
       return isToolError(err) && err.code === 'UPSTREAM_TRANSIENT' && err.retryable;
     };
 
@@ -405,6 +408,20 @@ export class ToolExecutor {
               `Non-idempotent tool "${tool.name}" timed out (${timeoutMs}ms); outcome is uncertain.`,
               false,
               'Do NOT blindly retry this write. Inspect current state first to avoid duplicate side effects.',
+            ),
+          };
+        }
+        if (isKeyedWrite) {
+          return {
+            toolCall,
+            durationMs: Date.now() - start,
+            idempotency: classification.idempotency,
+            retries,
+            envelope: formatErrorEnvelope(
+              'AMBIGUOUS_OUTCOME',
+              `Keyed write tool "${tool.name}" timed out (${timeoutMs}ms); outcome is uncertain and key remains locked.`,
+              false,
+              'Do NOT retry with a new idempotencyKey. Inspect current state first before attempting any compensating action.',
             ),
           };
         }

@@ -128,4 +128,72 @@ describe('Session optimistic CAS, SQLite Trace persistence, and AgentRuntime uni
     expect(await runtime.removeMemory('u1', saved.id)).toBe(true);
     expect(await runtime.listMemories('u1')).toHaveLength(0);
   });
+
+  it('isolates trace spans by userId for identical sessionIds across InMemory and SQLite (schema v2)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mini-agent-trace-iso-'));
+    tempDirs.push(dir);
+
+    const memTrace = new InMemoryTraceSink();
+    const stores = createSqliteStores(dir);
+    try {
+      const db = stores.db.getDb();
+      const ver = db.prepare('PRAGMA user_version;').get() as { user_version: number };
+      expect(ver.user_version).toBe(2);
+      const idx = db
+        .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_trace_spans_user_session'`)
+        .get() as { name: string } | undefined;
+      expect(idx?.name).toBe('idx_trace_spans_user_session');
+
+      const composite = new CompositeTraceSink([memTrace, stores.traceStore]);
+      await composite.record({
+        kind: 'thinking',
+        traceId: 'tr_a',
+        turnId: 't_a',
+        userId: 'user-a',
+        sessionId: 'window-1',
+        timestamp: new Date().toISOString(),
+        step: 1,
+        text: 'alice secret thought',
+      });
+      await composite.record({
+        kind: 'thinking',
+        traceId: 'tr_b',
+        turnId: 't_b',
+        userId: 'user-b',
+        sessionId: 'window-1',
+        timestamp: new Date().toISOString(),
+        step: 1,
+        text: 'bob secret thought',
+      });
+
+      expect(memTrace.getBySession('window-1', { userId: 'user-a' }).map((s) => s.userId)).toEqual(['user-a']);
+      expect(memTrace.getBySession('window-1', { userId: 'user-b' }).map((s) => s.userId)).toEqual(['user-b']);
+      expect(stores.traceStore.getBySession('window-1', { userId: 'user-a' }).map((s) => s.userId)).toEqual(['user-a']);
+      expect(stores.traceStore.getBySession('window-1', { userId: 'user-b' }).map((s) => s.userId)).toEqual(['user-b']);
+      expect(stores.traceStore.getBySession('window-1', 10)).toHaveLength(2);
+    } finally {
+      stores.close();
+    }
+  });
+
+  it('prevents deadlock when concurrent renameSession calls swap session IDs under queue policy', async () => {
+    const store = new InMemorySessionStore();
+    await store.getOrCreate('u1', 'swap-a');
+    await store.getOrCreate('u1', 'swap-b');
+
+    const runtime = new AgentRuntime({
+      llmProvider: new StubLLMProvider([{ content: 'ok' }]),
+      toolRegistry: new ToolRegistry().register(calculatorTool).freeze(),
+      sessionStore: store,
+      busyPolicy: 'queue',
+    });
+
+    await Promise.allSettled([
+      runtime.renameSession('u1', 'swap-a', 'swap-b'),
+      runtime.renameSession('u1', 'swap-b', 'swap-a'),
+    ]);
+
+    const sessions = await runtime.listSessions('u1');
+    expect(sessions.length).toBeGreaterThanOrEqual(1);
+  });
 });

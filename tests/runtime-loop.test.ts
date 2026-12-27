@@ -156,9 +156,11 @@ describe('AgentRuntime 4-step loop', () => {
     await runtime.runTurn({ userId: 'u1', sessionId: 's-todo-once', input: 'add todo then check weather' });
     expect(records.filter((t) => t === 'todo_state')).toHaveLength(1);
 
+    let synthAttempted = false;
     const cbRuntime = new AgentRuntime({
       llmProvider: new StubLLMProvider((req) => {
-        if (req.tools.length === 0) {
+        if (req.toolChoice === 'none') {
+          synthAttempted = true;
           return { error: new Error('synth down') };
         }
         return { toolCalls: [{ id: 'same_fail', name: 'weather', arguments: { city: 'Atlantis' } }] };
@@ -168,6 +170,7 @@ describe('AgentRuntime 4-step loop', () => {
       maxStepsPerTurn: 8,
     });
     const cbRes = await cbRuntime.runTurn({ userId: 'u1', sessionId: 's-cb-msg', input: 'Atlantis' });
+    expect(synthAttempted).toBe(true);
     expect(cbRes.finalAnswer).toContain('3 consecutive identical failing calls');
   });
 

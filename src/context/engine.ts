@@ -126,8 +126,20 @@ export class ContextEngine {
 
     const estimatedPromptTokens =
       this.tokenizer.countMessages(messages) + this.tokenizer.countTools(this.tools);
+    const compactionAnchor = input.state.latestCompaction
+      ? `${input.state.latestCompaction.id}:${computePromptFingerprint(input.state.latestCompaction.summary)}`
+      : 'none';
+    const maskAnchor =
+      input.state.maskedMessageIds.length > 0
+        ? computePromptFingerprint([...input.state.maskedMessageIds].sort().join(','))
+        : 'none';
+    const firstUserMsg = messages[input.state.latestCompaction ? 3 : 1];
+    const firstUserAnchor =
+      firstUserMsg && firstUserMsg.role === 'user' && typeof firstUserMsg.content === 'string'
+        ? firstUserMsg.content
+        : '';
     const prefixHash = computePromptFingerprint(
-      `${this.staticPrefixHash}\n${JSON.stringify(messages.slice(0, Math.min(3, messages.length)))}`,
+      `${this.staticPrefixHash}\n${compactionAnchor}\n${maskAnchor}\n${firstUserAnchor}`,
     );
 
     return {

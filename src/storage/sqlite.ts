@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sessions (
@@ -100,6 +100,9 @@ CREATE TABLE IF NOT EXISTS trace_spans (
 
 CREATE INDEX IF NOT EXISTS idx_trace_spans_session
   ON trace_spans (session_id, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_trace_spans_user_session
+  ON trace_spans (user_id, session_id, id DESC);
 
 CREATE INDEX IF NOT EXISTS idx_trace_spans_trace
   ON trace_spans (trace_id, id ASC);

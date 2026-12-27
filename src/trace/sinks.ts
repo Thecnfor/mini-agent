@@ -4,8 +4,22 @@ export interface TraceSink {
   record(span: TraceSpan): Promise<void>;
 }
 
+export interface TraceQueryOptions {
+  userId?: string;
+  limit?: number;
+}
+
+export function normalizeTraceQueryOptions(
+  options?: number | TraceQueryOptions,
+): TraceQueryOptions {
+  if (typeof options === 'number') {
+    return { limit: options };
+  }
+  return options ?? {};
+}
+
 export interface TraceReader {
-  getBySession(sessionId: string): TraceSpan[];
+  getBySession(sessionId: string, options?: number | TraceQueryOptions): TraceSpan[];
 }
 
 export function isTraceReader(value: unknown): value is TraceReader {
@@ -31,8 +45,16 @@ export class InMemoryTraceSink implements TraceSink, TraceReader {
     }
   }
 
-  getBySession(sessionId: string): TraceSpan[] {
-    return this.spans.filter((s) => s.sessionId === sessionId);
+  getBySession(sessionId: string, options?: number | TraceQueryOptions): TraceSpan[] {
+    const { userId, limit } = normalizeTraceQueryOptions(options);
+    const filtered = this.spans.filter(
+      (s) => s.sessionId === sessionId && (!userId || s.userId === userId),
+    );
+    if (limit !== undefined) {
+      const safeLimit = Math.max(1, Math.floor(limit));
+      return filtered.slice(-safeLimit);
+    }
+    return filtered;
   }
 
   getByTraceId(traceId: string): TraceSpan[] {
@@ -96,10 +118,10 @@ export class CompositeTraceSink implements TraceSink, TraceReader {
     );
   }
 
-  getBySession(sessionId: string): TraceSpan[] {
+  getBySession(sessionId: string, options?: number | TraceQueryOptions): TraceSpan[] {
     for (const sink of this.sinks) {
       if (isTraceReader(sink)) {
-        return sink.getBySession(sessionId);
+        return sink.getBySession(sessionId, options);
       }
     }
     return [];

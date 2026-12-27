@@ -1,10 +1,11 @@
 import dotenv from 'dotenv';
 import {
+  fetchAvailableModels,
   resolveModelContextWindowSync,
   type ResolvedContextWindow,
 } from '../context/model-limits.js';
 import { OpenAICompatibleProvider } from '../llm/openai-provider.js';
-import { getSearchBackendLabel, isDeepSeekConfig } from '../llm/provider-detection.js';
+import { getSearchBackendLabel } from '../llm/provider-detection.js';
 import { AgentRuntime } from '../runtime/agent.js';
 import { createSqliteStores } from '../storage/factory.js';
 import { calculatorTool } from '../tools/calculator.js';
@@ -27,8 +28,6 @@ export interface ProviderPreset {
   label: string;
   badge?: string;
   baseURL: string;
-  defaultModel: string;
-  models: readonly string[];
 }
 
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
@@ -37,22 +36,16 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     label: 'DeepSeek',
     badge: '自动解锁原生联网搜索',
     baseURL: 'https://api.deepseek.com',
-    defaultModel: 'deepseek-chat',
-    models: ['deepseek-chat', 'deepseek-reasoner'],
   },
   {
     id: 'openai',
     label: 'OpenAI',
     baseURL: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-    models: ['gpt-4o-mini', 'gpt-4o'],
   },
   {
     id: 'custom',
     label: '自定义 OpenAI 兼容接口',
     baseURL: '',
-    defaultModel: '',
-    models: [],
   },
 ];
 
@@ -87,11 +80,11 @@ export function loadDotEnvIfPresent(envPath: string): void {
   dotenv.config({ path: envPath, quiet: true });
 }
 
-export function resolveInitialRuntimeConfig(opts: {
+export async function resolveInitialRuntimeConfig(opts: {
   dataDir: string;
   userId: string;
   contextBudgetOverride?: number;
-}): InitialConfigResolution {
+}): Promise<InitialConfigResolution> {
   let profiles: ConfigProfile[] = [];
   let activeProfileId = '';
   let configError: string | undefined;
@@ -110,30 +103,37 @@ export function resolveInitialRuntimeConfig(opts: {
   const envKey = process.env.LLM_API_KEY?.trim() ?? '';
   if (envKey) {
     const envBaseURL = process.env.LLM_BASE_URL?.trim() || undefined;
-    const defaultModel = isDeepSeekConfig({ baseURL: envBaseURL }) ? 'deepseek-chat' : 'gpt-4o-mini';
-    const envModel = process.env.LLM_MODEL?.trim() || defaultModel;
-    const contextWindow = resolveModelContextWindowSync({
-      model: envModel,
-      baseURL: envBaseURL,
-      overrideTokens: opts.contextBudgetOverride,
-    });
-    return {
-      config: {
-        apiKey: envKey,
-        baseURL: envBaseURL,
+    let envModel = process.env.LLM_MODEL?.trim() || '';
+    if (!envModel) {
+      const detected = await fetchAvailableModels({ apiKey: envKey, baseURL: envBaseURL });
+      envModel = detected[0]?.id ?? '';
+    }
+    if (envModel) {
+      const contextWindow = resolveModelContextWindowSync({
         model: envModel,
-        userId: opts.userId,
-        dataDir: opts.dataDir,
-        contextBudget: contextWindow.tokens,
-        contextBudgetOverride: opts.contextBudgetOverride,
-        contextWindow,
-        profileName: '环境变量覆盖',
-      },
-      profiles,
-      activeProfileId,
-      configSource: 'env',
-      ...(configError ? { configError } : {}),
-    };
+        baseURL: envBaseURL,
+        overrideTokens: opts.contextBudgetOverride,
+      });
+      return {
+        config: {
+          apiKey: envKey,
+          baseURL: envBaseURL,
+          model: envModel,
+          userId: opts.userId,
+          dataDir: opts.dataDir,
+          contextBudget: contextWindow.tokens,
+          contextBudgetOverride: opts.contextBudgetOverride,
+          contextWindow,
+          profileName: '环境变量覆盖',
+        },
+        profiles,
+        activeProfileId,
+        configSource: 'env',
+        ...(configError ? { configError } : {}),
+      };
+    }
+    configError ??=
+      '环境变量 LLM_API_KEY 已设置，但未指定 LLM_MODEL 且自动探测模型失败；请设置 LLM_MODEL 或使用配置向导。';
   }
 
   // 2. 加密多 Profile 配置存储（./data/config.enc.json）
@@ -167,7 +167,7 @@ export function resolveInitialRuntimeConfig(opts: {
 
   // 3. 未配置 -> 打开 SetupWizard
   const defaultWin = resolveModelContextWindowSync({
-    model: 'deepseek-chat',
+    model: '',
     baseURL: 'https://api.deepseek.com',
     overrideTokens: opts.contextBudgetOverride,
   });
@@ -175,7 +175,7 @@ export function resolveInitialRuntimeConfig(opts: {
     config: {
       apiKey: '',
       baseURL: 'https://api.deepseek.com',
-      model: 'deepseek-chat',
+      model: '',
       userId: opts.userId,
       dataDir: opts.dataDir,
       contextBudget: defaultWin.tokens,

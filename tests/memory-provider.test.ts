@@ -2,7 +2,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { extractMemorableNote } from '../src/context/memory.js';
 import { SqliteMemoryStore } from '../src/context/sqlite-memory.js';
 
 const tempDirs: string[] = [];
@@ -72,13 +71,5 @@ describe('SqliteMemoryStore with FTS5 bm25()', () => {
     } finally {
       reloaded.close();
     }
-  });
-
-  it('extracts explicit preference and fact notes while ignoring ordinary questions', () => {
-    expect(extractMemorableNote('记住：我周末不接工作电话')?.source).toBe('fact');
-    expect(extractMemorableNote('以后请用简短中文回答')?.source).toBe('preference');
-    expect(extractMemorableNote('Remember that I live in Guangzhou')?.source).toBe('fact');
-    expect(extractMemorableNote('今天广州天气怎么样？')).toBeNull();
-    expect(extractMemorableNote('帮我算一下 12 * 34')).toBeNull();
   });
 });

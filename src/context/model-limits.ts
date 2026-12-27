@@ -19,27 +19,6 @@ export const DEFAULT_CONTEXT_WINDOW_TOKENS = 256_000;
 const NON_CHAT_MODEL_PATTERN =
   /^(?:text-embedding|embedding|whisper|tts-|dall-e|omni-moderation|text-moderation|babbage|davinci|rerank|bge-|jina-embeddings)/i;
 
-const PRIORITY_MODEL_PREFIXES = [
-  'deepseek-chat',
-  'deepseek-reasoner',
-  'deepseek-v3',
-  'deepseek-r1',
-  'gpt-4.1',
-  'gpt-4o',
-  'o4-mini',
-  'o3-mini',
-  'o3',
-  'claude-',
-  'gemini-',
-  'qwen',
-] as const;
-
-function modelPriorityRank(id: string): number {
-  const lower = id.toLowerCase();
-  const idx = PRIORITY_MODEL_PREFIXES.findIndex((prefix) => lower.startsWith(prefix));
-  return idx === -1 ? PRIORITY_MODEL_PREFIXES.length : idx;
-}
-
 function inferProviderPrefix(baseURL?: string, model?: string): string | undefined {
   const url = baseURL?.trim().toLowerCase() ?? '';
   const name = model?.trim().toLowerCase() ?? '';
@@ -206,9 +185,25 @@ export async function probeGatewayContextWindow(input: {
   }
 }
 
+/** 读取接口返回的 created / created_at 元数据并统一为 Unix 秒（缺失时返回 0）。 */
+function parseModelCreatedAt(entry: Record<string, unknown>): number {
+  const raw = entry.created ?? entry.created_at ?? entry.createdAt;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw > 1e12 ? raw / 1000 : raw;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const asNumber = Number(raw);
+    if (Number.isFinite(asNumber)) return asNumber > 1e12 ? asNumber / 1000 : asNumber;
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) return parsed / 1000;
+  }
+  return 0;
+}
+
 /**
  * 从 OpenAI 兼容 GET /models 接口获取可用对话模型，
- * 过滤 embeddings/audio/moderation 模型并附带上下文窗口大小。
+ * 过滤 embeddings/audio/moderation 模型，按接口 created 元数据由新到旧排序，
+ * 并附带上下文窗口大小。
  */
 export async function fetchAvailableModels(input: {
   apiKey: string;
@@ -239,7 +234,7 @@ export async function fetchAvailableModels(input: {
         : [];
 
     const seen = new Set<string>();
-    const models: DetectedModelInfo[] = [];
+    const entries: Array<{ info: DetectedModelInfo; createdAt: number }> = [];
 
     for (const item of list) {
       if (!item || typeof item !== 'object') continue;
@@ -249,19 +244,23 @@ export async function fetchAvailableModels(input: {
       seen.add(id);
 
       const gatewayTokens = extractGatewayContextLength(rec);
-      if (gatewayTokens) {
-        models.push({ id, contextTokens: gatewayTokens, source: 'api' });
-      } else {
-        const resolved = resolveModelContextWindowSync({ model: id, baseURL: input.baseURL });
-        models.push({ id, contextTokens: resolved.tokens, source: resolved.source });
-      }
+      const info: DetectedModelInfo = gatewayTokens
+        ? { id, contextTokens: gatewayTokens, source: 'api' }
+        : (() => {
+            const resolved = resolveModelContextWindowSync({ model: id, baseURL: input.baseURL });
+            return { id, contextTokens: resolved.tokens, source: resolved.source };
+          })();
+      entries.push({ info, createdAt: parseModelCreatedAt(rec) });
     }
 
-    return models.sort((a, b) => {
-      const rankDiff = modelPriorityRank(a.id) - modelPriorityRank(b.id);
-      if (rankDiff !== 0) return rankDiff;
-      return a.id.localeCompare(b.id);
-    });
+    return entries
+      .sort(
+        (a, b) =>
+          b.createdAt - a.createdAt ||
+          b.info.contextTokens - a.info.contextTokens ||
+          a.info.id.localeCompare(b.info.id),
+      )
+      .map((entry) => entry.info);
   } catch {
     return [];
   }

@@ -7,17 +7,35 @@ import { App } from './App.js';
 import { loadDotEnvIfPresent, resolveInitialRuntimeConfig } from './config.js';
 import { editorialInkTheme } from './theme.js';
 
-function main(): void {
+async function main(): Promise<void> {
   // 通过 dotenv 只读回退（绝不写 .env）。
   loadDotEnvIfPresent(resolve(process.cwd(), '.env'));
 
   const program = new Command()
     .name('mini-agent')
-    .description('TypeScript Agent Harness CLI with Claude Code-style session hub and smart context sizing')
-    .option('-u, --user <id>', 'User identifier', process.env.AGENT_USER_ID ?? 'user-a')
-    .option('-s, --session <id>', 'Initial session window ID', 'window-1')
-    .option('-b, --budget <tokens>', 'Optional context window override (defaults to auto-detect)')
-    .option('-d, --data-dir <dir>', 'Local persistence & encrypted config directory', process.env.AGENT_DATA_DIR ?? './data')
+    .usage('[选项]')
+    .description('TypeScript Agent Harness 命令行工具，支持多窗口会话与智能上下文管理')
+    .helpOption('-h, --help', '显示帮助信息')
+    .option('-u, --user <id>', '用户标识', process.env.AGENT_USER_ID ?? 'user-a')
+    .option('-s, --session <id>', '初始会话窗口 ID', 'window-1')
+    .option('-b, --budget <tokens>', '可选上下文窗口上限（默认自动探测）')
+    .option('-d, --data-dir <dir>', '本地持久化与加密配置目录', process.env.AGENT_DATA_DIR ?? './data')
+    .configureHelp({
+      formatHelp(cmd, helper) {
+        const termWidth = helper.padWidth(cmd, helper);
+        const formatItem = (term: string, description: string) =>
+          description ? `  ${term.padEnd(termWidth + 2)}${description}` : `  ${term}`;
+        const lines: string[] = [`用法：${helper.commandUsage(cmd)}`];
+        const options = helper.visibleOptions(cmd).map((opt) =>
+          formatItem(
+            helper.optionTerm(opt),
+            (helper.optionDescription(opt) ?? '').replace(/ \(default: ([^)]+)\)$/, '（默认 $1）'),
+          ),
+        );
+        if (options.length > 0) lines.push('', '选项：', ...options);
+        return lines.join('\n');
+      },
+    })
     .parse(process.argv);
 
   const opts = program.opts<{
@@ -34,7 +52,7 @@ function main(): void {
       ? Math.round(parsedOverride)
       : undefined;
 
-  const resolved = resolveInitialRuntimeConfig({
+  const resolved = await resolveInitialRuntimeConfig({
     dataDir: opts.dataDir,
     userId: opts.user,
     contextBudgetOverride,
@@ -73,4 +91,4 @@ function main(): void {
   );
 }
 
-main();
+void main();

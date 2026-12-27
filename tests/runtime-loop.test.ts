@@ -171,7 +171,7 @@ describe('AgentRuntime 4-step loop', () => {
     });
     const cbRes = await cbRuntime.runTurn({ userId: 'u1', sessionId: 's-cb-msg', input: 'Atlantis' });
     expect(synthAttempted).toBe(true);
-    expect(cbRes.finalAnswer).toContain('3 consecutive identical failing calls');
+    expect(cbRes.finalAnswer).toContain('连续 3 次相同工具调用失败');
   });
 
   it('emits streaming thinking_delta and content_delta events in order', async () => {

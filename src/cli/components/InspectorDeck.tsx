@@ -14,6 +14,7 @@ import {
   truncateText,
 } from '../theme.js';
 import type { InspectorTab } from '../types.js';
+import { formatFriendlyError } from '../formatters.js';
 import { ClickableBox } from './ClickableBox.js';
 
 const TABS: ReadonlyArray<{ id: InspectorTab; key: string; label: string }> = [
@@ -95,6 +96,21 @@ function spanDuration(span: TraceSpan): number {
   return 0;
 }
 
+function turnStatusLabel(status: string): string {
+  switch (status) {
+    case 'completed':
+      return '完成';
+    case 'max_steps':
+      return '达最大轮次';
+    case 'aborted':
+      return '已中断';
+    case 'error':
+      return '异常';
+    default:
+      return status;
+  }
+}
+
 function spanNote(span: TraceSpan): string {
   switch (span.kind) {
     case 'llm_call': {
@@ -111,9 +127,9 @@ function spanNote(span: TraceSpan): string {
     case 'compaction':
       return `${span.tokensBefore} → ${span.tokensAfter} tok（${span.compactedMessages} 条）`;
     case 'turn_summary':
-      return `${span.status} · 共 ${span.steps} 步`;
+      return `${turnStatusLabel(span.status)} · 共 ${span.steps} 步`;
     case 'error':
-      return truncateText(span.message, 48);
+      return truncateText(formatFriendlyError(span.message), 48);
   }
 }
 
@@ -578,7 +594,7 @@ export function InspectorDeck({
           {storedMemories.length === 0 ? (
             <Box marginLeft={2} marginTop={0}>
               <Text color={THEME.textDim}>
-                暂无记忆。对话中说「记住…」「我偏好…」会自动沉淀，或按 a 手动添加。
+                暂无记忆。对话中助手会按需调用 memory 工具沉淀，或按 a 手动添加。
               </Text>
             </Box>
           ) : (

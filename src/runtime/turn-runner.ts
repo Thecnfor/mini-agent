@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ContextEngine } from '../context/engine.js';
 import {
-  extractMemorableNote,
   isMemoryStore,
   type MemoryProvider,
   type MemorySnippet,
@@ -171,12 +170,6 @@ export async function executeAgentTurn(
       });
     }
 
-    // 可选：自动捕获显式的偏好 / 事实声明
-    const extractedNote = extractMemorableNote(req.input);
-    if (extractedNote) {
-      await maybeRemember(extractedNote.content, extractedNote.source);
-    }
-
     // 两阶段检查点压缩（阶段 A 零 LLM 掩码 -> 阶段 B 结构化 XML 摘要）
     const compactResult = await deps.contextEngine.compact({
       state,
@@ -203,7 +196,7 @@ export async function executeAgentTurn(
         tokensAfter: cp.tokensAfter,
         compactedMessages: cp.maskedMessageIds.length,
         preservedTodos: state.todos.filter((t) => t.status === 'open').length,
-        summary: `Masked ${cp.maskedMessageIds.length} verbose tool output(s) without LLM summarization.`,
+        summary: `已掩码 ${cp.maskedMessageIds.length} 条冗长工具输出（未调用 LLM 摘要）。`,
       });
       await safeRecordTrace(deps.traceSink, {
         kind: 'compaction',
@@ -541,8 +534,8 @@ export async function executeAgentTurn(
 
     // 步骤 4：保留冻结 `tools` 前缀并传 toolChoice: 'none' 做收尾总结。
     let finalAnswer = stoppedByCircuitBreaker
-      ? 'Stopped tool loop after 3 consecutive identical failing calls.'
-      : `Reached maximum tool loop steps (${deps.maxStepsPerTurn}) without a final answer.`;
+      ? '连续 3 次相同工具调用失败，已停止工具循环。'
+      : `已达到最大工具循环步数（${deps.maxStepsPerTurn}），未能生成最终回答。`;
     try {
       const synthContext = deps.contextEngine.build({
         state,

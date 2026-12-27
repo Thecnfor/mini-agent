@@ -6,7 +6,6 @@ import {
   resolveModelContextWindowSync,
   type DetectedModelInfo,
 } from '../../context/model-limits.js';
-import { PROVIDER_PRESETS } from '../config.js';
 import { formatTokens, GLYPHS, THEME } from '../theme.js';
 import { ClickableBox } from './ClickableBox.js';
 
@@ -40,12 +39,7 @@ export function ModelPickerOverlay({
         setModels(found);
         setProbedFromApi(true);
       } else {
-        const preset = PROVIDER_PRESETS.find(
-          (p) => p.baseURL && baseURL?.includes(p.baseURL.replace(/^https?:\/\//, '')),
-        );
-        const fallbackIds = Array.from(
-          new Set([currentModel, ...(preset?.models ?? [])].filter(Boolean)),
-        );
+        const fallbackIds = currentModel ? [currentModel] : [];
         setModels(
           fallbackIds.map((id) => {
             const win = resolveModelContextWindowSync({ model: id, baseURL });
@@ -53,6 +47,7 @@ export function ModelPickerOverlay({
           }),
         );
         setProbedFromApi(false);
+        if (fallbackIds.length === 0) setManualMode(true);
       }
       setLoading(false);
     });
@@ -85,7 +80,7 @@ export function ModelPickerOverlay({
           </Text>
           {!loading ? (
             <Badge color={probedFromApi ? 'green' : 'yellow'}>
-              {probedFromApi ? `已探测 ${models.length} 个` : '预设候选'}
+              {probedFromApi ? `已探测 ${models.length} 个` : models.length > 0 ? '仅当前模型' : '未探测到列表'}
             </Badge>
           ) : null}
         </Box>

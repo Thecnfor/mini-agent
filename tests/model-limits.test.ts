@@ -73,7 +73,7 @@ describe('smart context window auto-detection', () => {
     expect(formatTokens(719)).toBe('719');
   });
 
-  it('fetches available chat models, filters non-chat entries, and prioritizes flagship models', async () => {
+  it('fetches available chat models, filters non-chat entries, and sorts newest first using API created metadata', async () => {
     const models = await fetchAvailableModels({
       apiKey: 'test-key',
       baseURL: 'https://gateway.example.com/v1',
@@ -83,19 +83,28 @@ describe('smart context window auto-detection', () => {
             data: [
               { id: 'text-embedding-3-small' },
               { id: 'whisper-1' },
-              { id: 'custom-alpha' },
-              { id: 'gpt-4.1', context_length: 1_047_576 },
-              { id: 'deepseek-chat', context_length: 131_072 },
+              { id: 'vendor-legacy', created: 1_700_000_000, context_length: 32_768 },
+              { id: 'vendor-latest', created: 1_760_000_000, context_length: 131_072 },
+              { id: 'vendor-gamma', created: 1_730_000_000 },
+              { id: 'vendor-alpha', created: 1_730_000_000 },
+              { id: 'vendor-iso', created_at: '2026-11-01T00:00:00Z', context_length: 200_000 },
             ],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
     });
 
-    expect(models.map((m) => m.id)).toEqual(['deepseek-chat', 'gpt-4.1', 'custom-alpha']);
-    expect(models[0]?.contextTokens).toBe(131_072);
-    expect(models[1]?.contextTokens).toBe(1_047_576);
+    expect(models.map((m) => m.id)).toEqual([
+      'vendor-iso',
+      'vendor-latest',
+      'vendor-alpha',
+      'vendor-gamma',
+      'vendor-legacy',
+    ]);
+    expect(models[0]?.contextTokens).toBe(200_000);
+    expect(models[1]?.contextTokens).toBe(131_072);
     expect(models[2]?.contextTokens).toBe(DEFAULT_CONTEXT_WINDOW_TOKENS);
+    expect(models[4]?.contextTokens).toBe(32_768);
 
     const empty = await fetchAvailableModels({
       apiKey: 'test-key',

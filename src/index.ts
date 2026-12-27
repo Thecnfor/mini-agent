@@ -116,7 +116,6 @@ export {
 export {
   InMemoryMemoryStore,
   NoopMemoryProvider,
-  extractMemorableNote,
   formatRecalledMemory,
   isMemoryStore,
   tokenizeMixed,

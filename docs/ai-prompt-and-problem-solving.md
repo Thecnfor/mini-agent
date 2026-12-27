@@ -9,7 +9,7 @@
 | 核心 Runtime 边界设计 | “从零实现 TypeScript Agent Harness，禁止任何 Agent 框架；`openai` SDK 只作 thin transport；列出哪些信息放 system、哪些放 user 尾部、哪些跨轮剥离。” | 把时间戳、待办和召回记忆拼进 system prompt；每轮请求期原地 mask 旧工具输出，击穿前缀缓存。 | 冻结 [PromptCatalog](src/prompts/catalog.ts) 与按名排序的工具 Schema；正常轮次保持 Append-Only；记忆首轮持久化到首条 user 消息；收尾保留 tools 并传 `toolChoice: 'none'`。真实 100 轮缓存命中率 97.97%。 |
 | ACI 工具与幂等安全 | “以并发批处理和网络超时为假设审查 `ToolExecutor`：`[todo.add, todo.list]` 同批调用、写工具超时会有什么副作用？” | 所有 read 提前到 write 前并发，同批读到旧状态；单一布尔 `idempotent` 把超时写操作标为可重试。 | 屏障分段因果调度；三级幂等 `natural / keyed / non_idempotent`；`IdempotencyStore` 台账；结果未知的写超时返回 `AMBIGUOUS_OUTCOME (retryable: false)`。 |
 | 存储层压测驱动选型 | “基于 100 轮串行压测耗时曲线定位瓶颈，给出零原生编译依赖的替代方案与验证标准。” | JSONL 每次带 `expectedVersion` 的 `append` 全量重放文件，写开销随轮数平方增长。 | 内置 `node:sqlite` WAL + `UPDATE ... WHERE version=?` CAS + FTS5 `bm25()` 触发器同步；`lru-cache` / `p-timeout` / `p-retry` 取代手写基建。 |
-| 需求对标深度审计 | “逐条对照需求审查 `src/` 与 `tests/`：找崩溃恢复边界、多用户串数据、错误码矛盾和碰巧通过的误绿测试。” | 压缩锚点写入合成 ID、Trace 查询缺 `user_id`、`keyed` 写超时语义矛盾、熔断收尾测试永不命中。 | 逐项最小修复并补回归测试，见第 2 节；`pnpm test` 通过 15 suites / 67 passed。 |
+| 需求对标深度审计 | “逐条对照需求审查 `src/` 与 `tests/`：找崩溃恢复边界、多用户串数据、错误码矛盾和碰巧通过的误绿测试。” | 压缩锚点写入合成 ID、Trace 查询缺 `user_id`、`keyed` 写超时语义矛盾、熔断收尾测试永不命中。 | 逐项最小修复并补回归测试，见第 2 节；`pnpm test` 通过 15 suites / 66 passed。 |
 
 ### 运行时提示词设计
 
@@ -40,7 +40,7 @@
 ```bash
 pnpm typecheck   # 通过
 pnpm build       # 通过
-pnpm test        # 15 suites / 67 passed（1 个 live 用例按设计跳过，零 API Key）
+pnpm test        # 15 suites / 66 passed（1 个 live 用例按设计跳过，零 API Key）
 RUN_LIVE_LLM_TESTS=1 LLM_API_KEY=... pnpm test   # 可选真实接口冒烟
 pnpm bench:scale                                  # 确定性 10,000 轮 / 500k 上下文
 pnpm bench:live                                   # 真实 API 100 轮串行 + 10×10 并发

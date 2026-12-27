@@ -3,7 +3,6 @@ import { Box, Text, useInput } from 'ink';
 import { useEffect, useState } from 'react';
 import {
   fetchAvailableModels,
-  resolveModelContextWindowSync,
   type DetectedModelInfo,
 } from '../../context/model-limits.js';
 import { PROVIDER_PRESETS, type ProviderPresetId } from '../config.js';
@@ -49,8 +48,7 @@ export function SetupWizard({
   const [apiKey, setApiKey] = useState('');
   const [baseURL, setBaseURL] = useState(PROVIDER_PRESETS[0]!.baseURL);
   const [detectedModels, setDetectedModels] = useState<DetectedModelInfo[]>([]);
-  const [probedFromApi, setProbedFromApi] = useState(false);
-  const [model, setModel] = useState(PROVIDER_PRESETS[0]!.defaultModel);
+  const [model, setModel] = useState('');
   const [profileName, setProfileName] = useState(PROVIDER_PRESETS[0]!.label);
   const [error, setError] = useState('');
 
@@ -64,23 +62,20 @@ export function SetupWizard({
       if (cancelled) return;
       if (found.length > 0) {
         setDetectedModels(found);
-        setProbedFromApi(true);
         setModel(found[0]!.id);
+        setError('');
+        setMode('model');
       } else {
-        const fallback = activePreset.models.map((id) => {
-          const win = resolveModelContextWindowSync({ model: id, baseURL });
-          return { id, contextTokens: win.tokens, source: win.source };
-        });
-        setDetectedModels(fallback);
-        setProbedFromApi(false);
-        if (fallback[0]) setModel(fallback[0].id);
+        setDetectedModels([]);
+        setModel('');
+        setError('未能从接口自动探测到模型列表，请手动输入模型 ID。');
+        setMode('manualModel');
       }
-      setMode('model');
     });
     return () => {
       cancelled = true;
     };
-  }, [activePreset.models, apiKey, baseURL, mode]);
+  }, [apiKey, baseURL, mode]);
 
   useInput((input, key) => {
     if (key.escape) {
@@ -98,8 +93,10 @@ export function SetupWizard({
       else if (mode === 'baseURL') setMode('key');
       else if (mode === 'probing' || mode === 'model') {
         setMode(activePreset.id === 'custom' ? 'baseURL' : 'key');
-      } else if (mode === 'manualModel') setMode('model');
-      else if (mode === 'save') setMode('model');
+      } else if (mode === 'manualModel') {
+        if (detectedModels.length > 0) setMode('model');
+        else setMode(activePreset.id === 'custom' ? 'baseURL' : 'key');
+      } else if (mode === 'save') setMode('model');
       return;
     }
 
@@ -178,7 +175,7 @@ export function SetupWizard({
                 ? 'Enter 切换 · a 新增 · d 删除 · Esc 关闭'
                 : allowCancel || profiles.length > 0
                   ? 'Esc 返回上一步'
-                  : 'conf 加密存储'}
+                  : '配置加密存储'}
             </Text>
           )}
         </ClickableBox>
@@ -253,7 +250,7 @@ export function SetupWizard({
               setSelectedPreset(preset.id);
               setProfileName(preset.id === 'custom' ? '自定义配置' : preset.label);
               setBaseURL(preset.id === 'custom' ? 'https://' : preset.baseURL);
-              setModel(preset.defaultModel);
+              setModel('');
               setApiKey('');
               setError('');
               setMode('key');
@@ -321,9 +318,7 @@ export function SetupWizard({
         <Box flexDirection="column" gap={1}>
           <Box gap={1}>
             <Text color={THEME.textMuted}>直接选择要使用的模型：</Text>
-            <Badge color={probedFromApi ? 'green' : 'yellow'}>
-              {probedFromApi ? `已自动探测 ${detectedModels.length} 个` : '预设列表'}
-            </Badge>
+            <Badge color="green">已自动探测 {detectedModels.length} 个</Badge>
           </Box>
           <Select
             visibleOptionCount={8}
@@ -352,7 +347,7 @@ export function SetupWizard({
             <Text color={THEME.accent}>{GLYPHS.prompt}</Text>
             <TextInput
               defaultValue={model}
-              placeholder="如 deepseek-chat / gpt-4.1"
+              placeholder="输入服务商支持的模型 ID"
               onSubmit={(val) => {
                 if (!val.trim()) {
                   setError('请输入模型名');

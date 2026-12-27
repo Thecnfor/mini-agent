@@ -180,7 +180,7 @@ export function SessionHub({
         ? '发送消息开始对话'
         : `${row.session.messageCount} 条消息`;
     const preview = truncateText(row.session.lastMessagePreview || fallbackPreview, previewWidth);
-    const nameLabel = row.isCurrent ? `current (${row.session.sessionId})` : row.session.sessionId;
+    const nameLabel = row.isCurrent ? `当前 (${row.session.sessionId})` : row.session.sessionId;
 
     return (
       <ClickableBox

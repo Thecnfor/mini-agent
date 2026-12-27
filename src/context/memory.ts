@@ -57,33 +57,6 @@ export function tokenizeMixed(text: string): string[] {
   return tokens;
 }
 
-const MEMORY_PATTERNS: ReadonlyArray<{ regex: RegExp; source: 'preference' | 'fact' }> = [
-  { regex: /^(?:请?记住|帮我记住|记一下|别忘了)[：:，,\s]*(.+)$/, source: 'fact' },
-  { regex: /^(?:以后(?:请|都)?|平时|我(?:比较)?偏好|我喜欢|我习惯)[：:，,\s]*(.+)$/, source: 'preference' },
-  { regex: /^(?:我叫|我是做|我在.+工作|我的(?:名字|职业|城市|项目)是?)(.+)$/, source: 'fact' },
-  { regex: /^remember(?:\s+that)?[\s:,]+(.+)$/i, source: 'fact' },
-  { regex: /^i\s+prefer[\s:,]+(.+)$/i, source: 'preference' },
-];
-
-export function extractMemorableNote(
-  userInput: string,
-): { content: string; source: 'preference' | 'fact' } | null {
-  const trimmed = userInput.trim();
-  if (trimmed.length < 4 || trimmed.length > 260) return null;
-  if (trimmed.endsWith('?') || trimmed.endsWith('？')) return null;
-
-  for (const rule of MEMORY_PATTERNS) {
-    if (rule.regex.test(trimmed)) {
-      const cleaned = trimmed.replace(/\s+/g, ' ').trim();
-      return {
-        content: cleaned.slice(0, 240),
-        source: rule.source,
-      };
-    }
-  }
-  return null;
-}
-
 /**
  * 只读记忆召回钩子。
  * 高置信冷启动片段持久化到 Turn 1 的 user 消息中，

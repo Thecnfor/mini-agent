@@ -26,6 +26,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   '',
   '<memory_policy>',
   '- Use the memory tool on demand to search, save, list, or remove durable cross-session facts and user preferences.',
+  '- When the user explicitly asks you to remember something, or states a durable preference or fact, call memory with action="save"; do not claim it is saved without calling the tool.',
   '- Keep window-scoped tasks in todo, not memory.',
   '- Never store API keys, tokens, passwords, or secrets in memory.',
   '</memory_policy>',

@@ -71,11 +71,11 @@ function resolveTodoStore(ctx: {
 }
 
 /**
- * Task-shaped single todo tool scoped strictly to the active session.
- * Per-action classification:
- *   - list: read + natural idempotent (runs concurrently in read batches)
- *   - complete / remove: write + natural idempotent by short ID
- *   - add: write + keyed idempotent (deduplicates when idempotencyKey is supplied)
+ * 严格作用于当前会话的单 todo 工具。
+ * 按动作分级：
+ *   - list：read + natural 幂等（在只读批次中并发执行）
+ *   - complete / remove：write + 按短 ID 的 natural 幂等
+ *   - add：write + keyed 幂等（提供 idempotencyKey 时去重）
  */
 export const todoTool: ToolDefinition<typeof todoInputSchema> = {
   name: 'todo',

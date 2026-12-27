@@ -16,8 +16,8 @@ export type ClaimResult =
   | { state: 'in_progress'; record: IdempotencyRecord };
 
 /**
- * Pluggable store backing keyed idempotent tool execution (Q4).
- * Swap for Redis `SET key value NX PX ttl` in multi-node deployments.
+ * 支撑 keyed 幂等工具执行的可插拔存储。
+ * 多节点部署时可替换为 Redis `SET key value NX PX ttl`。
  */
 export interface IdempotencyStore {
   claim(key: string, ttlMs: number): Promise<ClaimResult>;
@@ -31,7 +31,7 @@ export interface InMemoryIdempotencyStoreOptions {
 }
 
 /**
- * In-memory idempotency store backed by `lru-cache` with bounded size and per-entry TTL.
+ * 基于 `lru-cache` 的内存幂等存储，容量有界且逐条 TTL。
  */
 export class InMemoryIdempotencyStore implements IdempotencyStore {
   private readonly cache: LRUCache<string, IdempotencyRecord>;
@@ -109,7 +109,7 @@ function rowToRecord(row: IdempotencyRow): IdempotencyRecord {
 }
 
 /**
- * ACID SQLite idempotency ledger so keyed writes survive restarts within TTL.
+ * ACID SQLite 幂等台账，使 keyed 写入在 TTL 内跨重启保留。
  */
 export class SqliteIdempotencyStore implements IdempotencyStore {
   private readonly database: AgentDatabase;

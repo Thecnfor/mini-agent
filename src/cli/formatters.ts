@@ -67,8 +67,8 @@ export interface FormattedToolSummary {
 }
 
 /**
- * Formats tool calls into concise human-readable Chinese lines
- * without leaking internal wrapper tags or raw JSON arguments.
+ * 将工具调用格式化为简洁的中文可读文本，
+ * 不泄露内部包装标签与原始 JSON 参数。
  */
 export function formatToolCallSummary(
   toolName: string,

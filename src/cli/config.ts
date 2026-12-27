@@ -82,7 +82,7 @@ export interface InitialConfigResolution {
   configError?: string;
 }
 
-/** Read-only loader for optional environment override via dotenv (never writes .env). */
+/** 只读加载可选的 .env 环境变量覆盖（绝不写 .env）。 */
 export function loadDotEnvIfPresent(envPath: string): void {
   dotenv.config({ path: envPath, quiet: true });
 }
@@ -106,7 +106,7 @@ export function resolveInitialRuntimeConfig(opts: {
     configError = err instanceof Error ? err.message : String(err);
   }
 
-  // 1. Explicit environment variable override (useful for CI / live smoke tests)
+  // 1. 显式环境变量覆盖（便于 CI / 真实接口冒烟测试）
   const envKey = process.env.LLM_API_KEY?.trim() ?? '';
   if (envKey) {
     const envBaseURL = process.env.LLM_BASE_URL?.trim() || undefined;
@@ -136,7 +136,7 @@ export function resolveInitialRuntimeConfig(opts: {
     };
   }
 
-  // 2. Encrypted multi-profile store (./data/config.enc.json)
+  // 2. 加密多 Profile 配置存储（./data/config.enc.json）
   const activeProfile =
     profiles.find((p) => p.id === activeProfileId) ?? profiles[0];
   if (activeProfile && activeProfile.apiKey.trim()) {
@@ -165,7 +165,7 @@ export function resolveInitialRuntimeConfig(opts: {
     };
   }
 
-  // 3. Unconfigured -> open SetupWizard
+  // 3. 未配置 -> 打开 SetupWizard
   const defaultWin = resolveModelContextWindowSync({
     model: 'deepseek-chat',
     baseURL: 'https://api.deepseek.com',

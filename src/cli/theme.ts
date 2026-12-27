@@ -4,21 +4,21 @@ import figures from 'figures';
 import prettyMilliseconds from 'pretty-ms';
 
 export const THEME = {
-  accent: '#E5A96C', // Warm editorial amber
+  accent: '#E5A96C', // 暖调琥珀色
   accentSoft: '#F3CFA4',
-  text: '#F1F5F9', // Slate 100
-  textMuted: '#94A3B8', // Slate 400
-  textDim: '#64748B', // Slate 500
-  border: '#334155', // Slate 700
+  text: '#F1F5F9', // 石板灰 100
+  textMuted: '#94A3B8', // 石板灰 400
+  textDim: '#64748B', // 石板灰 500
+  border: '#334155', // 石板灰 700
   borderFocus: '#E5A96C',
   surfaceDim: '#475569',
-  success: '#34D399', // Emerald 400
-  sage: '#6EE7B7', // Calm emerald
-  warning: '#FBBF24', // Amber 400
-  error: '#F87171', // Rose 400
-  coral: '#FCA5A5', // Soft rose
-  info: '#38BDF8', // Sky 400
-  sky: '#7DD3FC', // Light sky
+  success: '#34D399', // 翡翠绿 400
+  sage: '#6EE7B7', // 柔和翡翠绿
+  warning: '#FBBF24', // 琥珀黄 400
+  error: '#F87171', // 玫瑰红 400
+  coral: '#FCA5A5', // 柔和玫瑰红
+  info: '#38BDF8', // 天蓝 400
+  sky: '#7DD3FC', // 浅天蓝
 } as const;
 
 export const GLYPHS = {

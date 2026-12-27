@@ -18,8 +18,8 @@ export type StubLLMHandler = (
 ) => StubLLMReply | Promise<StubLLMReply>;
 
 /**
- * Minimal private test double used only inside `tests/`.
- * Production `src/` has zero mock providers.
+ * 仅在 `tests/` 内使用的最小测试替身。
+ * 生产代码 `src/` 不含任何 Mock Provider。
  */
 export class StubLLMProvider implements LLMProvider {
   public readonly requests: LLMGenerateRequest[] = [];

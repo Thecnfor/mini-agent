@@ -65,8 +65,8 @@ export interface StreamingTailResult {
 }
 
 /**
- * Renders only the bounded tail of a streaming Markdown buffer in O(1) time,
- * preventing O(N^2) re-parsing on long LLM answers while preserving open code fences.
+ * O(1) 时间只渲染流式 Markdown 缓冲区的有界尾部，
+ * 避免长回答重复解析的 O(N^2) 开销，同时保留未闭合代码围栏。
  */
 export function renderStreamingTailToAnsi(
   markdown: string,

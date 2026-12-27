@@ -180,7 +180,7 @@ export function useAgentController(opts: UseAgentControllerOptions) {
         }
         setSessionsList(sessions);
       } catch {
-        // Keep last visible stats on transient read errors.
+        // 瞬时读取错误时保留上次可见的统计信息。
       }
     },
     [config.userId],
@@ -643,7 +643,7 @@ export function useAgentController(opts: UseAgentControllerOptions) {
 
   const swapBundle = useCallback(
     (nextConfig: CliRuntimeConfig, resolvedWindow: ResolvedContextWindow): AgentBundle => {
-      // Abort every active turn on the old lock manager and close the old SQLite handle first.
+      // 先中止旧锁管理器上的所有活跃轮次，再关闭旧的 SQLite 句柄。
       abortAllActiveTurns('Aborted due to model/profile switch');
       const prevBundle = bundleRef.current;
       const nextBundle = createAgentBundle(nextConfig);
@@ -657,7 +657,7 @@ export function useAgentController(opts: UseAgentControllerOptions) {
         try {
           prevBundle.close();
         } catch {
-          // Ignore close errors during teardown.
+          // 清理阶段忽略关闭错误。
         }
       }
       return nextBundle;
@@ -670,7 +670,7 @@ export function useAgentController(opts: UseAgentControllerOptions) {
       try {
         bundleRef.current?.close();
       } catch {
-        // Ignore close errors on unmount.
+        // 卸载时忽略关闭错误。
       }
     };
   }, []);
@@ -728,7 +728,7 @@ export function useAgentController(opts: UseAgentControllerOptions) {
           });
           setProfiles(updated.profiles);
         } catch {
-          // Non-fatal during model switch.
+          // 切换模型期间属于非致命错误。
         }
       }
 
@@ -774,7 +774,7 @@ export function useAgentController(opts: UseAgentControllerOptions) {
       try {
         setActiveEncryptedProfile(config.dataDir, profileId);
       } catch {
-        // Non-fatal.
+        // 非致命错误。
       }
       await applyProfile(target, profiles, `已切换到配置「${target.name}」`);
     },

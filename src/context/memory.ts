@@ -27,8 +27,8 @@ export interface MemoryRecallRequest {
 }
 
 /**
- * Tokenizer combining Latin/digit words with overlapping CJK bigrams so
- * Chinese and mixed-language queries match cleanly in SQLite FTS5 `bm25()`.
+ * 混合分词器：拉丁/数字词 + 重叠 CJK bigram，
+ * 让中文与混合语言查询在 SQLite FTS5 `bm25()` 中正常命中。
  */
 export function tokenizeMixed(text: string): string[] {
   const lower = text.toLowerCase();
@@ -85,16 +85,16 @@ export function extractMemorableNote(
 }
 
 /**
- * Read-only memory recall hook.
- * High-confidence cold-start snippets are persisted into the Turn 1 user message
- * so the prefix KV Cache stays byte-identical on Turn 2+.
+ * 只读记忆召回钩子。
+ * 高置信冷启动片段持久化到 Turn 1 的 user 消息中，
+ * 使 Turn 2+ 的前缀 KV Cache 保持字节一致。
  */
 export interface MemoryProvider {
   recall(req: MemoryRecallRequest): Promise<MemorySnippet[]>;
 }
 
 /**
- * Full read/write memory store interface shared by AgentRuntime, memory tool, and CLI.
+ * AgentRuntime、memory 工具与 CLI 共用的完整读写记忆存储接口。
  */
 export interface MemoryStore extends MemoryProvider {
   list(userId: string): Promise<StoredMemoryEntry[]>;

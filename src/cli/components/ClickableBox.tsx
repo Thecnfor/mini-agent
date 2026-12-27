@@ -15,8 +15,8 @@ export interface RectBounds {
 }
 
 /**
- * Strict half-open hit test (`[left, right) x [top, bottom)`) so adjacent rows
- * never overlap by 1 cell (upstream @ink-tools/ink-mouse uses inclusive <=).
+ * 严格半开区间命中测试（`[left, right) x [top, bottom)`），避免相邻行
+ * 重叠 1 个单元格（上游 @ink-tools/ink-mouse 使用闭区间 <=）。
  */
 export function isPointStrictlyInsideRect(
   x: number,
@@ -40,10 +40,10 @@ export interface ClickableBoxProps extends Omit<BoxProps, 'children'> {
 }
 
 /**
- * Hover- and click-aware Ink Box backed by @ink-tools/ink-mouse.
- * Uses two distinct refs for move/click vs leave because upstream
- * @ink-tools/ink-mouse shares one WeakMap hover flag per ref between
- * mouseEnter and mouseLeave (causing mouseLeave to be swallowed).
+ * 基于 @ink-tools/ink-mouse 的悬停/点击 Ink Box。
+ * move/click 与 leave 使用两个不同的 ref：上游 @ink-tools/ink-mouse
+ * 在 mouseEnter 与 mouseLeave 之间共用同一个 ref 上的 WeakMap 悬停标记，
+ * 导致 mouseLeave 被吞掉。
  */
 export function ClickableBox({
   onClick,

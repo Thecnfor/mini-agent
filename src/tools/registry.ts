@@ -46,8 +46,8 @@ export class ToolRegistry {
   }
 
   /**
-   * Returns tool schemas sorted deterministically by name and frozen.
-   * Keeping tool definitions in identical byte order preserves KV Cache prefixes.
+   * 返回按名称确定性排序并冻结的工具 Schema。
+   * 保持工具定义字节序一致以维持 KV Cache 前缀。
    */
   getSchemas(): readonly LLMToolDefinition[] {
     if (this.cachedSchemas) {
@@ -62,7 +62,7 @@ export class ToolRegistry {
         unrepresentable: 'any',
       }) as Record<string, unknown>;
 
-      // Strip top-level $schema for broad OpenAI-compatible gateway support.
+      // 去掉顶层 $schema，兼容更多 OpenAI 兼容网关。
       const { $schema: _ignored, ...parameters } = rawJsonSchema;
       return Object.freeze({
         name: tool.name,

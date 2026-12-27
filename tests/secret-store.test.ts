@@ -65,7 +65,7 @@ describe('conf-backed encrypted multi-profile config store', () => {
     expect(maskSecret(secretA)).toBe('tes••••9876');
     expect(maskSecret('short')).toBe('••••••');
 
-    // Corrupt encrypted payload -> must fail decryption safely AND refuse to overwrite/wipe existing file
+    // 损坏的加密载荷 -> 必须安全失败且拒绝覆盖/清空已有文件
     await writeFile(encPath, `corrupted:${rawDisk.slice(0, 20)}`, 'utf8');
     expect(() => loadEncryptedConfig(dir)).toThrow(/解密失败/);
     expect(() =>

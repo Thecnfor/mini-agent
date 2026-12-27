@@ -65,11 +65,11 @@ describe('AgentRuntime 4-step loop', () => {
   it('recovers from invalid tool arguments via structured self-healing envelope', async () => {
     const trace = new InMemoryTraceSink();
     const mock = new StubLLMProvider([
-      // Step 1: bad city argument (missing required field)
+      // 步骤 1：错误 city 参数（缺少必填字段）
       { toolCalls: [{ id: 'bad1', name: 'weather', arguments: '{}' }] },
-      // Step 2: corrected call
+      // 步骤 2：修正后的调用
       { toolCalls: [{ id: 'ok1', name: 'weather', arguments: { city: '厦门', day: 'today' } }] },
-      // Step 3: final answer
+      // 步骤 3：最终回答
       { content: '厦门今天晴间多云，19~25°C。' },
     ]);
 

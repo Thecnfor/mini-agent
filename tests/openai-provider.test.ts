@@ -86,9 +86,9 @@ describe('OpenAICompatibleProvider (offline)', () => {
   it('memoizes stream_options fallback and tool_choice=none fallback after HTTP 400', async () => {
     const createMock = vi
       .fn()
-      // First streaming call rejects stream_options
+      // 首次流式调用拒绝 stream_options
       .mockRejectedValueOnce(makeApiError(400, 'stream_options is not supported'))
-      // Retry without stream_options succeeds
+      // 去掉 stream_options 重试成功
       .mockResolvedValueOnce(
         streamOf([
           {
@@ -97,9 +97,9 @@ describe('OpenAICompatibleProvider (offline)', () => {
           },
         ]),
       )
-      // Second streaming call with toolChoice='none' rejects tool_choice
+      // 第二次带 toolChoice='none' 的流式调用拒绝 tool_choice
       .mockRejectedValueOnce(makeApiError(400, 'tool_choice none is unsupported'))
-      // Retry omits tools cleanly
+      // 重试时干净地省略 tools
       .mockResolvedValueOnce(
         streamOf([
           {
@@ -131,7 +131,7 @@ describe('OpenAICompatibleProvider (offline)', () => {
       onDelta: () => {},
     });
     expect(r2.content).toBe('ok2');
-    // stream_options stayed disabled (memoized) and tool_choice fallback omitted tools
+    // stream_options 保持禁用（已记忆化），tool_choice 回退时省略 tools
     expect(createMock.mock.calls[2]?.[0]).not.toHaveProperty('stream_options');
     expect(createMock.mock.calls[3]?.[0]).not.toHaveProperty('tools');
   });

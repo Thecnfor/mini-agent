@@ -275,7 +275,7 @@ describe('ACI barrier scheduling, idempotency, retries, and untrusted output fra
     expect(t1?.retries).toBe(0);
     expect(t1?.envelope).toMatchObject({ ok: false, errorCode: 'AMBIGUOUS_OUTCOME', retryable: false });
 
-    // Second call with the same key hits the retained in_progress lock without executing again.
+    // 相同 key 的第二次调用命中保留的 in_progress 锁，不会重复执行。
     const [t2] = await executor.executeBatch(
       [{ id: 'k1b', name: 'keyed_order_timeout', rawArguments: '{"key":"k1"}', parsedArguments: { key: 'k1' } }],
       ctx,

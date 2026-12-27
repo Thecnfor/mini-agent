@@ -38,7 +38,7 @@ export class GptTokenEstimator implements TokenEstimator {
   }
 
   countMessages(messages: readonly LLMMessage[]): number {
-    let total = 2; // Assistant reply priming overhead
+    let total = 2; // 助手回复引导开销
     for (const msg of messages) {
       total += this.countMessage(msg);
     }

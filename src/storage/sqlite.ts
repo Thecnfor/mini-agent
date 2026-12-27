@@ -116,8 +116,8 @@ export function resolveDbPath(baseDirOrDbPath: string, filename = 'mini-agent.db
 }
 
 /**
- * Embedded SQLite database wrapper built on Node's built-in `node:sqlite`.
- * Configured with WAL journaling, busy timeout, foreign keys, and nested SAVEPOINT transactions.
+ * 基于 Node 内置 `node:sqlite` 的嵌入式 SQLite 封装。
+ * 启用 WAL 日志、busy_timeout、外键与 SAVEPOINT 嵌套事务。
  */
 export class AgentDatabase {
   public readonly dbPath: string;
@@ -166,7 +166,7 @@ export class AgentDatabase {
         this.db.exec(`ROLLBACK TO SAVEPOINT ${sp};`);
         this.db.exec(`RELEASE SAVEPOINT ${sp};`);
       } catch {
-        // Ignore rollback failure if connection is already closed.
+        // 连接已关闭时忽略回滚失败。
       }
       throw err;
     }

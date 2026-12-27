@@ -7,9 +7,9 @@ export function computePromptFingerprint(text: string): string {
 }
 
 /**
- * Static, versioned system prompt.
- * Never inject timestamps, dynamic todos, or recalled memory here:
- * keeping index 0 byte-for-byte stable preserves Prefix KV Cache across turns.
+ * 静态、版本化的系统提示词。
+ * 禁止注入时间戳、动态待办或召回记忆：
+ * 保持 index 0 字节级稳定以维持跨轮 Prefix KV Cache。
  */
 export const DEFAULT_SYSTEM_PROMPT = [
   '<role>',

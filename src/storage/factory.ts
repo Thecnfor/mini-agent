@@ -15,7 +15,7 @@ export interface SqliteStoresBundle {
 }
 
 /**
- * Convenience factory creating all 4 SQLite adapters over a single WAL database.
+ * 便捷工厂：在单个 WAL 数据库上创建全部 4 个 SQLite 适配器。
  */
 export function createSqliteStores(
   baseDirOrDbPath: string,

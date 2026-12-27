@@ -3,8 +3,8 @@ import { AgentError } from '../types/errors.js';
 export type SessionBusyPolicy = 'reject' | 'queue';
 
 /**
- * Pluggable per-(userId, sessionId) mutual exclusion seam.
- * Replace SessionLockManager with a Redis Lua/Redlock adapter for multi-node deployments.
+ * 可插拔的 (userId, sessionId) 级互斥锁接口。
+ * 多节点部署时可替换为 Redis Lua/Redlock 适配器。
  */
 export interface SessionLock {
   run<T>(
@@ -54,9 +54,9 @@ function waitForPreviousOrAbort(previous: Promise<void>, signal?: AbortSignal): 
 }
 
 /**
- * In-process per-(userId, sessionId) concurrency gate.
- * Different sessions for the same user run concurrently; same-session reentry
- * either fails fast with SESSION_BUSY (default) or queues in FIFO order.
+ * 进程内 (userId, sessionId) 并发闸门。
+ * 同一用户的不同会话可并发；同会话重入
+ * 默认快速失败返回 SESSION_BUSY，或按 FIFO 排队。
  */
 export class SessionLockManager implements SessionLock {
   private readonly slots = new Map<string, LockSlot>();
@@ -128,8 +128,8 @@ export class SessionLockManager implements SessionLock {
       if (acquired) {
         release();
       } else {
-        // Wait for previous to settle before releasing our queue link so subsequent
-        // waiters can never overlap the currently running task.
+        // 等前一个任务结束后再释放队列链接，
+        // 确保后续等待者不会与当前运行任务重叠。
         void previous.finally(() => release());
       }
       if (slot.activeCount === 0) {

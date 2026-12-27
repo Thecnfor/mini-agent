@@ -112,7 +112,7 @@ export class CompositeTraceSink implements TraceSink, TraceReader {
         try {
           await sink.record(span);
         } catch {
-          // Never allow a failing sink to block sibling sinks or user turns.
+          // 单个 sink 失败绝不阻塞其他 sink 或用户轮次。
         }
       }),
     );

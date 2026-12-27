@@ -8,7 +8,7 @@ import { loadDotEnvIfPresent, resolveInitialRuntimeConfig } from './config.js';
 import { editorialInkTheme } from './theme.js';
 
 function main(): void {
-  // Read-only fallback via dotenv (never writes .env).
+  // 通过 dotenv 只读回退（绝不写 .env）。
   loadDotEnvIfPresent(resolve(process.cwd(), '.env'));
 
   const program = new Command()
@@ -40,7 +40,7 @@ function main(): void {
     contextBudgetOverride,
   });
 
-  // Ensure terminal mouse reporting is always disabled on exit so the shell stays clean.
+  // 退出时确保关闭终端鼠标上报，保持 shell 干净。
   const disableMouseReporting = () => {
     if (process.stdout.isTTY) {
       process.stdout.write('\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l');

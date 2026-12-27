@@ -67,7 +67,7 @@ export function saveEncryptedConfig(dataDir: string, payload: EncryptedConfigPay
   try {
     chmodSync(store.path, 0o600);
   } catch {
-    // Best-effort on filesystems without POSIX mode bits.
+    // 在不支持 POSIX 权限位的文件系统上尽力而为。
   }
   return store.path;
 }
@@ -95,8 +95,8 @@ export function loadEncryptedConfig(dataDir: string): EncryptedConfigPayload | n
 }
 
 export function upsertEncryptedProfile(dataDir: string, profile: ConfigProfile): EncryptedConfigPayload {
-  // Never swallow decryption errors when an encrypted config file already exists,
-  // otherwise saving a new profile would silently wipe all prior profiles.
+  // 已存在加密配置文件时绝不吞掉解密错误，
+  // 否则保存新 Profile 会静默覆盖全部既有配置。
   const existing = existsSync(getEncryptedConfigPath(dataDir))
     ? loadEncryptedConfig(dataDir)
     : null;

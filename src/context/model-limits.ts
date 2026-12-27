@@ -63,10 +63,10 @@ function positiveInt(value: unknown): number | undefined {
 }
 
 /**
- * Synchronously resolves a model's context window using:
- *   1. Explicit user override (--budget / AGENT_CONTEXT_BUDGET)
- *   2. tokenlens model registry (128k / 256k / 512k / 1M, etc.)
- *   3. Modern high-capacity default (256k)
+ * 同步解析模型上下文窗口，优先级：
+ *   1. 用户显式覆盖（--budget / AGENT_CONTEXT_BUDGET）
+ *   2. tokenlens 模型注册表（128k / 256k / 512k / 1M 等）
+ *   3. 现代大容量默认值（256k）
  */
 export function resolveModelContextWindowSync(input: {
   model: string;
@@ -109,7 +109,7 @@ export function resolveModelContextWindowSync(input: {
           return { tokens, source: 'registry', label: '模型库自动识别' };
         }
       } catch {
-        // Ignore unknown IDs and try next candidate
+        // 忽略未知 ID，继续尝试下一个候选
       }
     }
   }
@@ -144,8 +144,8 @@ function extractGatewayContextLength(entry: Record<string, unknown>): number | u
 }
 
 /**
- * Best-effort async probe against OpenAI-compatible GET /models metadata.
- * Supports self-hosted vLLM/Ollama/OpenRouter/custom gateways that expose exact context_length.
+ * 尽力而为地异步探测 OpenAI 兼容 GET /models 元数据。
+ * 支持暴露精确 context_length 的自建 vLLM/Ollama/OpenRouter/自定义网关。
  */
 export async function probeGatewayContextWindow(input: {
   apiKey: string;
@@ -207,8 +207,8 @@ export async function probeGatewayContextWindow(input: {
 }
 
 /**
- * Fetches available chat models from an OpenAI-compatible GET /models endpoint,
- * filtering out embeddings/audio/moderation models and attaching context sizes.
+ * 从 OpenAI 兼容 GET /models 接口获取可用对话模型，
+ * 过滤 embeddings/audio/moderation 模型并附带上下文窗口大小。
  */
 export async function fetchAvailableModels(input: {
   apiKey: string;

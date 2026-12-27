@@ -62,10 +62,10 @@ describe('Context engineering, prefix stability, memory placement, and compactio
     expect(req1.messages[0]).toEqual(req2.messages[0]);
     expect(JSON.stringify(req1.tools)).toBe(JSON.stringify(req2.tools));
 
-    // Thinking from turn 1 must NOT appear in turn 2 wire messages.
+    // Turn 1 的思考内容不得出现在 Turn 2 的请求消息中。
     expect(JSON.stringify(req2.messages)).not.toContain('Secret reasoning turn 1');
 
-    // Cold-start memory stays attached to Turn 1 user message (never system prompt, never mutated on Turn 2).
+    // 冷启动记忆固定附着在 Turn 1 的 user 消息上（不进入 system prompt，Turn 2 也不改写）。
     expect(req1.messages[0]?.content).not.toContain('用户偏好简洁答复');
     expect(req1.messages[1]?.content).toContain('<recalled_memory');
     expect(req1.messages[1]?.content).toContain('用户偏好简洁答复');
@@ -113,7 +113,7 @@ describe('Context engineering, prefix stability, memory placement, and compactio
 
   it('triggers hysteresis compaction on atomic turn boundaries and falls back cleanly on LLM summary failure', async () => {
     const mock = new StubLLMProvider((req) => {
-      // Summary request has no tools -> simulate failure to exercise deterministic rule fallback.
+      // 摘要请求不带 tools -> 模拟失败以触发确定性规则回退。
       if (req.tools.length === 0) {
         return { error: new Error('summary service down') };
       }
@@ -148,7 +148,7 @@ describe('Context engineering, prefix stability, memory placement, and compactio
     expect(r3.compacted?.strategy).toBe('rule_fallback');
     expect(r3.compacted?.summary).toContain('t1 保留重要待办');
 
-    // Verify no orphaned tool messages exist in the wire context sent to the LLM.
+    // 校验发送给 LLM 的请求上下文中不存在孤立 tool 消息。
     for (const req of mock.requests) {
       const seenCallIds = new Set<string>();
       for (const msg of req.messages) {
@@ -260,7 +260,7 @@ describe('Context engineering, prefix stability, memory placement, and compactio
         toolCalls: [{ id: 'c1', name: 'weather', arguments: '{}' }],
         timestamp: '2026-01-01T00:00:02Z',
       },
-      // Missing tool reply for c1 before next user message!
+      // c1 缺少工具回复，下一条就是 user 消息！
       { id: 'u2', turnId: 't2', role: 'user', content: 'next turn', timestamp: '2026-01-01T00:00:03Z' },
     ];
 
@@ -284,7 +284,7 @@ describe('Context engineering, prefix stability, memory placement, and compactio
         toolCalls: [{ id: 'c1', name: 'weather', arguments: '{}' }],
         timestamp: '2026-01-01T00:00:01Z',
       },
-      // Missing tool response -> sanitizeToolCallPairs injects syn_a1_c1
+      // 缺少工具响应 -> sanitizeToolCallPairs 注入 syn_a1_c1
       { id: 'u2', turnId: 't2', role: 'user', content: 'follow up', timestamp: '2026-01-01T00:01:00Z' },
       { id: 'a2', turnId: 't2', role: 'assistant', content: 'ok', timestamp: '2026-01-01T00:01:01Z' },
     ];

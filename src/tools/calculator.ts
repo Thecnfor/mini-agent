@@ -150,7 +150,7 @@ export const calculatorTool: ToolDefinition<typeof calculatorInputSchema> = {
       );
     }
 
-    // Preserve exact safe integers (e.g. >12 digits) without toPrecision(12) rounding.
+    // 保留精确安全整数（如 >12 位），避免 toPrecision(12) 舍入。
     const formattedResult = Number.isSafeInteger(rawResult)
       ? rawResult
       : Number(rawResult.toPrecision(12));

@@ -9,9 +9,9 @@ export interface BuildContextInput {
   systemPrompt?: string;
   messages: readonly StoredMessage[];
   latestCompaction?: CompactionRecord;
-  /** Explicit checkpointed message IDs to mask (append-only between checkpoints). */
+  /** 显式检查点中需要掩码的消息 ID（检查点之间保持 Append-Only）。 */
   maskedMessageIds?: ReadonlySet<string>;
-  /** Legacy/fallback hook; prefer persisted userMsg.memoryAttachments for prefix stability. */
+  /** 旧版/回退钩子；为保证前缀稳定，优先使用持久化的 userMsg.memoryAttachments。 */
   recalledMemories?: readonly MemorySnippet[];
   currentTurnId?: string;
   retainReasoningInTurn?: boolean;
@@ -42,7 +42,7 @@ export function sanitizeToolCallPairs(messages: readonly StoredMessage[]): Store
   while (i < messages.length) {
     const msg = messages[i]!;
 
-    // Drop any stray orphaned tool message that does not follow an assistant(toolCalls).
+    // 丢弃前面没有对应 assistant(toolCalls) 的孤立 tool 消息。
     if (msg.role === 'tool') {
       i += 1;
       continue;
@@ -140,16 +140,16 @@ export function storedToWireMessage(
 }
 
 /**
- * Pure append-only wire context builder.
- * Does NOT apply sliding observation masks during normal turns; masks only
- * message IDs persisted in explicit `mask_checkpoint` records.
+ * 纯 Append-Only 的线上上下文构建器。
+ * 正常轮次不做滑动窗口式观测掩码；仅掩码显式 `mask_checkpoint`
+ * 记录中持久化的消息 ID。
  */
 export function buildContextMessages(input: BuildContextInput): LLMMessage[] {
   const systemPrompt = input.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
   const out: LLMMessage[] = [{ role: 'system', content: systemPrompt }];
 
-  // Insert compacted summary as a user/assistant pair so strict OpenAI-compatible
-  // providers (single system message at index 0) stay 100% compatible.
+  // 压缩摘要以 user/assistant 消息对插入，确保严格要求 system 位于 index 0
+  // 的兼容网关同样可用。
   if (input.latestCompaction) {
     out.push({
       role: 'user',

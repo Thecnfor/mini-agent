@@ -136,7 +136,7 @@ describe('ToolRegistry & built-in tools', () => {
     expect(getSearchBackendLabel({ apiKey: 'k', baseURL: 'https://api.openai.com/v1' })).toBe('Web Search');
     expect(getSearchBackendLabel({ baseURL: 'https://api.deepseek.com' })).toBe('Web Search');
 
-    // 1. DeepSeek native /v1/tools/search
+    // 1. DeepSeek 原生 /v1/tools/search
     let capturedAuth = '';
     let capturedUrl = '';
     let capturedBody = '';
@@ -166,7 +166,7 @@ describe('ToolRegistry & built-in tools', () => {
     expect(dsRes.text).not.toContain('[provider=');
     expect(dsRes.text).toContain('DeepSeek Docs');
 
-    // 2. Fallback to DuckDuckGo with uddg unwrap when DeepSeek fails
+    // 2. DeepSeek 失败时回退 DuckDuckGo 并解包 uddg 跳转链接
     const ddgHtml = `
       <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fguide">KV <b>Cache</b> Guide</a>
       <a class="result__snippet">Prefix stability &amp; reuse tips.</a>
@@ -186,7 +186,7 @@ describe('ToolRegistry & built-in tools', () => {
     expect(ddgRes.text).toContain('https://example.com/guide');
     expect(ddgRes.text).toContain('Prefix stability & reuse tips.');
 
-    // 3. Fallback to Wikipedia when DuckDuckGo returns no hits
+    // 3. DuckDuckGo 无结果时回退 Wikipedia
     const wikiFallback = createSearchTool({
       fetchImpl: async (input) => {
         const url = String(input);
@@ -250,13 +250,13 @@ describe('ToolRegistry & built-in tools', () => {
       makeCtx(),
     );
 
-    // Output order matches input order exactly.
+    // 输出顺序与输入顺序完全一致。
     expect(results.map((r) => r.toolCall.id)).toEqual(['c1', 'c2', 'c3', 'c4']);
     expect(results.map((r) => r.envelope.text)).toEqual(['write:w1', 'read:r1', 'read:r2', 'write:w2']);
 
-    // Both reads started before either finished.
+    // 两次读调用都在任一完成前启动。
     expect(timeline.indexOf('read-start:r2')).toBeLessThan(timeline.indexOf('read-end:r1'));
-    // Second write started only after first write finished.
+    // 第二次写调用仅在第一次写完成后启动。
     expect(timeline.indexOf('write-end:w1')).toBeLessThan(timeline.indexOf('write-start:w2'));
   });
 

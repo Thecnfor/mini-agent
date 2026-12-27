@@ -37,8 +37,8 @@ interface SessionSummaryRow {
 }
 
 /**
- * ACID SQLite WAL session store with O(1) atomic CAS updates, O(log N) indexed
- * session listing, and foreign-key cascading rename/delete.
+ * ACID SQLite WAL 会话存储：O(1) 原子 CAS 更新、O(log N) 索引会话列表，
+ * 以及外键级联的重命名 / 删除。
  */
 export class SqliteSessionStore implements SessionStore {
   private readonly database: AgentDatabase;

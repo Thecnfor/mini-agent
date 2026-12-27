@@ -38,7 +38,7 @@ describe('SqliteMemoryStore with FTS5 bm25()', () => {
       expect(zhHits.length).toBeGreaterThan(0);
       expect(zhHits[0]?.content).toContain('简洁的中文');
 
-      // Ensure punctuation/FTS5 operators never throw syntax errors.
+      // 确保标点与 FTS5 操作符不会触发语法错误。
       const enHits = await store.recall({
         userId: 'alice',
         sessionId: 'w1',
@@ -47,7 +47,7 @@ describe('SqliteMemoryStore with FTS5 bm25()', () => {
       });
       expect(enHits[0]?.content).toContain('TypeScript');
 
-      // Cross-user isolation
+      // 跨用户隔离
       const bobList = await store.list('bob');
       expect(bobList).toHaveLength(1);
       expect(bobList[0]?.content).toContain('Bob');
@@ -57,7 +57,7 @@ describe('SqliteMemoryStore with FTS5 bm25()', () => {
       store.close();
     }
 
-    // Reopen SQLite DB from disk and verify FTS5 delete trigger stayed in sync.
+    // 从磁盘重新打开 SQLite 并验证 FTS5 删除触发器保持同步。
     const reloaded = new SqliteMemoryStore(dir);
     try {
       const afterReload = await reloaded.list('alice');

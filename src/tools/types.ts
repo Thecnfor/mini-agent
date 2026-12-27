@@ -8,7 +8,7 @@ export type ToolIdempotency = 'natural' | 'keyed' | 'non_idempotent';
 export interface ToolCallClassification {
   sideEffect: ToolSideEffect;
   idempotency: ToolIdempotency;
-  /** Optional business/semantic key used to compute a stable idempotency scope key. */
+  /** 可选的业务/语义键，用于计算稳定的幂等作用域 key。 */
   semanticKey?: string;
 }
 
@@ -29,7 +29,7 @@ export interface ToolContext {
   idempotencyKey: string;
   signal: AbortSignal;
   getResource?<T>(key: string): T | undefined;
-  /** @deprecated Prefer getResource('todo'). */
+  /** @deprecated 优先使用 getResource('todo')。 */
   todoStore?: SessionTodoAccess;
 }
 
@@ -44,10 +44,10 @@ export interface ToolDefinition<TInput extends z.ZodType = z.ZodType> {
   inputSchema: TInput;
   sideEffect: ToolSideEffect;
   idempotency: ToolIdempotency;
-  /** Derived convenience flag (true when idempotency !== 'non_idempotent'). */
+  /** 派生的便捷标记（idempotency !== 'non_idempotent' 时为 true）。 */
   idempotent?: boolean;
   classifyCall?: (input: z.infer<TInput>) => ToolCallClassification;
-  /** When true, ToolExecutor wraps output text in <untrusted_tool_output>. */
+  /** 为 true 时，ToolExecutor 会用 <untrusted_tool_output> 包裹输出文本。 */
   untrustedOutput?: boolean;
   timeoutMs?: number;
   maxOutputChars?: number;

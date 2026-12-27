@@ -61,7 +61,7 @@ async function safeRecordTrace(sink: TraceSink, span: TraceSpan): Promise<void> 
   try {
     await sink.record(span);
   } catch {
-    // Never allow observability errors to break user turns.
+    // 可观测性错误绝不打断用户轮次。
   }
 }
 
@@ -97,7 +97,7 @@ export async function executeAgentTurn(
     try {
       await deps.memoryProvider.remember(req.userId, content, source, req.sessionId);
     } catch {
-      // Never allow memory persistence errors to break user turns.
+      // 记忆持久化错误绝不打断用户轮次。
     }
   };
 
@@ -130,8 +130,8 @@ export async function executeAgentTurn(
   };
 
   try {
-    // Step 1: Cold-start memory recall ONLY on Turn 1; persisted on the user message
-    // so Turn 2+ prefixes stay byte-identical (later facts are pulled via the `memory` tool).
+    // 步骤 1：仅 Turn 1 执行冷启动记忆召回，并持久化在 user 消息上，
+    // 使 Turn 2+ 前缀字节一致（后续事实由模型主动调用 `memory` 工具获取）。
     const isColdStartTurn = state.messages.length === 0;
     let recalledMemories: MemorySnippet[] = [];
     if (isColdStartTurn) {
@@ -171,13 +171,13 @@ export async function executeAgentTurn(
       });
     }
 
-    // Optional auto-capture of explicit preference/fact statements
+    // 可选：自动捕获显式的偏好 / 事实声明
     const extractedNote = extractMemorableNote(req.input);
     if (extractedNote) {
       await maybeRemember(extractedNote.content, extractedNote.source);
     }
 
-    // 2-phase checkpoint compaction (Phase A zero-LLM mask -> Phase B structured XML summary)
+    // 两阶段检查点压缩（阶段 A 零 LLM 掩码 -> 阶段 B 结构化 XML 摘要）
     const compactResult = await deps.contextEngine.compact({
       state,
       llmProvider: deps.llmProvider,
@@ -270,7 +270,7 @@ export async function executeAgentTurn(
         prefixHash: built.prefixHash,
       });
 
-      // Step 2: LLM decides direct answer vs tool calls
+      // 步骤 2：LLM 判断直接回复还是调用工具
       const llmResponse = await deps.llmProvider.generate({
         messages: built.messages,
         tools: deps.frozenTools,
@@ -319,7 +319,7 @@ export async function executeAgentTurn(
         toolCallCount: llmResponse.toolCalls.length,
       });
 
-      // Direct final reply (no tool calls)
+      // 直接给出最终回复（无工具调用）
       if (llmResponse.toolCalls.length === 0) {
         const assistantMsg: AssistantStoredMessage = {
           id: makeRuntimeId('msg'),
@@ -380,7 +380,7 @@ export async function executeAgentTurn(
         };
       }
 
-      // Step 3: persist assistant tool_calls and execute tools via barrier-chunked ToolExecutor
+      // 步骤 3：持久化 assistant tool_calls，并经屏障分段 ToolExecutor 执行工具
       const assistantToolMsg: AssistantStoredMessage = {
         id: makeRuntimeId('msg'),
         turnId: req.turnId,
@@ -424,7 +424,7 @@ export async function executeAgentTurn(
       try {
         executed = await deps.toolExecutor.executeBatch(llmResponse.toolCalls, toolCtx);
       } catch (batchErr) {
-        // Persist balanced synthetic ABORTED replies so logs never hold dangling tool_calls.
+        // 为每个 tool_call 写入配对的合成 ABORTED 响应，避免日志残留悬空 tool_calls。
         for (const tc of llmResponse.toolCalls) {
           const abortedToolMsg: ToolStoredMessage = {
             id: makeRuntimeId('msg'),
@@ -539,7 +539,7 @@ export async function executeAgentTurn(
       await injectSteeringIfAny(step);
     }
 
-    // Step 4: synthesis pass preserving frozen `tools` prefix via toolChoice: 'none'.
+    // 步骤 4：保留冻结 `tools` 前缀并传 toolChoice: 'none' 做收尾总结。
     let finalAnswer = stoppedByCircuitBreaker
       ? 'Stopped tool loop after 3 consecutive identical failing calls.'
       : `Reached maximum tool loop steps (${deps.maxStepsPerTurn}) without a final answer.`;
@@ -574,7 +574,7 @@ export async function executeAgentTurn(
         finalAnswer = synthResp.content.trim();
       }
     } catch {
-      // Keep deterministic fallback message when synthesis fails.
+      // 收尾总结失败时保留确定性兜底文案。
     }
 
     const fallbackMsg: AssistantStoredMessage = {

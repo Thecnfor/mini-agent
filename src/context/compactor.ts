@@ -46,9 +46,8 @@ export interface EffectiveWaterMarks {
 }
 
 /**
- * Computes hysteresis watermarks against the dynamic conversation budget
- * (`contextBudgetTokens - fixedTokens`) so system prompt + frozen tool schemas
- * never make the low-water target unreachable.
+ * 基于动态对话预算（`contextBudgetTokens - fixedTokens`）计算滞回水位线，
+ * 避免 system prompt 与冻结工具 Schema 占满预算后低水位永远不可达。
  */
 export function computeEffectiveWaterMarks(
   fixedTokens: number,
@@ -77,8 +76,8 @@ export function computeEffectiveWaterMarks(
 }
 
 /**
- * Groups messages strictly into indivisible user-turn units so compaction
- * never splits an assistant(tool_calls) message from its matching tool responses.
+ * 严格按不可拆分的用户轮次分组，确保压缩不会把
+ * assistant(tool_calls) 与其对应 tool 响应拆开。
  */
 export function groupIntoAtomicTurns(messages: readonly StoredMessage[]): StoredMessage[][] {
   const groups: StoredMessage[][] = [];
@@ -100,8 +99,8 @@ export function groupIntoAtomicTurns(messages: readonly StoredMessage[]): Stored
 }
 
 /**
- * Pure helper computing masked turns for preview or standalone testing.
- * Normal runtime requests do NOT call this per turn; they mask only checkpointed IDs.
+ * 纯函数辅助工具，用于预览或独立测试计算掩码轮次。
+ * 正常运行时请求不逐轮调用；只掩码已写入检查点的消息 ID。
  */
 export function maskOldObservations(
   turns: readonly StoredMessage[][],
@@ -196,11 +195,11 @@ function collectNewMaskableIds(
 }
 
 /**
- * 2-phase checkpoint compaction:
- *   Phase A (Zero-LLM): persist a `mask_checkpoint` for verbose tool outputs in old turns.
- *     If that alone brings tokens <= lowWaterMark, return without calling the LLM.
- *   Phase B (Structured XML Summary): compact complete atomic turns down toward lowWaterMark,
- *     preserving every open todo short ID and falling back to deterministic rule summary on error.
+ * 两阶段检查点压缩：
+ *   阶段 A（零 LLM）：为旧轮次中的冗长工具输出写入 `mask_checkpoint`。
+ *     若 Token 已降至 <= lowWaterMark，则直接返回，不调用 LLM。
+ *   阶段 B（结构化 XML 摘要）：按完整原子轮次压缩至接近 lowWaterMark，
+ *     保留全部未完成待办的短 ID，异常时回退确定性规则摘要。
  */
 export async function compactIfNeeded(input: CompactCheckInput): Promise<CompactionResult> {
   const {
@@ -241,7 +240,7 @@ export async function compactIfNeeded(input: CompactCheckInput): Promise<Compact
     return {};
   }
 
-  // Phase A: zero-LLM persistent observation mask checkpoint
+  // 阶段 A：零 LLM 的持久化观测掩码检查点
   const newMaskIds = collectNewMaskableIds(
     turns,
     existingMaskSet,
@@ -269,7 +268,7 @@ export async function compactIfNeeded(input: CompactCheckInput): Promise<Compact
     }
   }
 
-  // Phase B: structured XML summary compaction across complete atomic turns
+  // 阶段 B：跨完整原子轮次的结构化 XML 摘要压缩
   const keepFloor = force
     ? 1
     : Math.min(Math.max(1, config.minKeptTurns), Math.max(1, turns.length - 1));
@@ -376,7 +375,7 @@ export async function compactIfNeeded(input: CompactCheckInput): Promise<Compact
     20 +
     tokenizer.countMessages(keptWire);
 
-  // Anti-thrashing guard: never persist a compaction checkpoint that fails to shrink the prompt.
+  // 防抖动守卫：压缩后提示词未缩小时绝不写入检查点。
   if (!force && tokensAfter >= tokensAfterMask) {
     return maskCheckpoint ? { maskCheckpoint } : {};
   }

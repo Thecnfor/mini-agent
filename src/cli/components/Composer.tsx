@@ -37,7 +37,7 @@ export function Composer({
   const internalValueRef = useRef(value);
   const swallowNextChangeRef = useRef(false);
 
-  // Sync programmatic external resets (submit, Esc clear, Tab completion) into uncontrolled @inkjs/ui TextInput
+  // 将程序化外部重置（提交、Esc 清空、Tab 补全）同步进非受控的 @inkjs/ui TextInput
   useEffect(() => {
     if (value !== internalValueRef.current) {
       internalValueRef.current = value;
@@ -48,7 +48,7 @@ export function Composer({
 
   useInput(
     (input, key) => {
-      // Ignore global Ctrl/Alt shortcut echoes inside @inkjs/ui TextInput
+      // 忽略全局 Ctrl/Alt 快捷键在 @inkjs/ui TextInput 内产生的字符回显
       if (
         (key.ctrl && (input === 'o' || input === 't' || input === 's' || input === 'l' || input === 'c')) ||
         (key.meta && /^[1-9]$/.test(input))
@@ -64,13 +64,13 @@ export function Composer({
 
       if (slashActive) return;
 
-      // Empty composer + Left Arrow opens Claude Code-style Session Hub TUI (works even while streaming!)
+      // 空输入 + 左方向键打开会话总览 TUI（流式生成期间同样可用）
       if (!key.ctrl && !key.meta && internalValueRef.current.length === 0 && key.leftArrow && onOpenSessionHub) {
         onOpenSessionHub();
         return;
       }
 
-      // Empty-window 1 / 2 / 3 quick starter triggers
+      // 空窗口下 1 / 2 / 3 快捷示例触发键
       if (
         !isBusy &&
         !key.ctrl &&
@@ -157,7 +157,7 @@ export function Composer({
             {GLYPHS.prompt}
           </Text>
           <Box flexGrow={1}>
-            {/* Keep TextInput active even during `/` slash filtering AND while assistant is streaming! */}
+            {/* 在 `/` 斜杠过滤与助手流式生成期间，始终保持 TextInput 处于激活状态 */}
             <TextInput
               key={resetKey}
               isDisabled={!isActive}

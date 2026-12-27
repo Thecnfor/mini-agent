@@ -56,7 +56,7 @@ export function SetupWizard({
 
   const activePreset = PROVIDER_PRESETS.find((p) => p.id === selectedPreset) ?? PROVIDER_PRESETS[0]!;
 
-  // Auto-probe available models right after API key (and baseURL for custom) are entered
+  // 输入 API Key（自定义网关还需 baseURL）后自动探测可用模型
   useEffect(() => {
     if (mode !== 'probing') return;
     let cancelled = false;

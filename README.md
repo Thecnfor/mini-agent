@@ -1,7 +1,7 @@
 # mini-agent
 
 [![CI](https://github.com/Thecnfor/mini-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Thecnfor/mini-agent/actions/workflows/ci.yml)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D22.5-3c873a?style=flat-square)](package.json)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.13-3c873a?style=flat-square)](package.json)
 [![TypeScript](https://img.shields.io/badge/typescript-strict-3178c6?style=flat-square)](tsconfig.json)
 [![Storage](https://img.shields.io/badge/sqlite-WAL%20%2B%20FTS5-0f80cc?style=flat-square)](src/storage/sqlite.ts)
 [![License: MIT](https://img.shields.io/badge/license-MIT-64748b?style=flat-square)](LICENSE)
@@ -44,7 +44,7 @@
 
 ## 快速上手
 
-环境要求：**Node.js >= 22.5.0**（使用内置 `node:sqlite`）与 `pnpm`。
+环境要求：**Node.js >= 22.13.0**（使用内置 `node:sqlite`，22.13 起无需实验 flag）与 `pnpm`。
 
 ### 1. 运行交互式 CLI
 
@@ -193,7 +193,7 @@ flowchart LR
 | :--- | :--- |
 | [`src/prompts/catalog.ts`](src/prompts/catalog.ts) | 唯一版本化提示词源（`PROMPT_CATALOG_VERSION = '2026.1'`），管理静态系统提示词、结构化 XML 压缩交接模板、区分 `max_steps` 与 `circuit_breaker` 的收尾提示词及 `<untrusted_tool_output>` 封装。 |
 | [`src/context/`](src/context/) | `ContextEngine`、`compactor.ts`、`builder.ts` 与 `model-limits.ts`：负责前缀指纹 `prefixHash` 计算、Append-Only 消息构建、动态水位线防抖与两阶段检查点压缩。 |
-| [`src/runtime/`](src/runtime/) | 拆分自早期单文件的 `agent.ts` 门面、`turn-runner.ts` 单轮状态机、`circuit-breaker.ts` 连续同错熔断器与 `todo-access.ts` 会话待办视图。 |
+| [`src/runtime/`](src/runtime/) | `agent.ts` 薄门面、`turn-runner.ts` 单轮状态机、`circuit-breaker.ts` 连续同错熔断器与 `todo-access.ts` 会话待办视图。 |
 | [`src/tools/`](src/tools/) | `ToolRegistry.freeze()` 确定性 Schema 冻结、`ToolExecutor` 读写屏障并发调度、`p-timeout` + `AbortSignal.any` 超时控制、`p-retry` 抖动重试及 `IdempotencyStore` 台账接缝。 |
 | [`src/llm/`](src/llm/) | `OpenAICompatibleProvider` 流式 SSE 解析、跨分片 `<think>` 标签流式切分、同轮 `reasoning_content` 自动保留，以及 `stream_options` / `tool_choice: 'none'` 的 400 记忆化降级。 |
 | [`src/storage/`](src/storage/) · [`src/session/`](src/session/) · [`src/trace/`](src/trace/) | 单库 `data/mini-agent.db`（WAL、`busy_timeout=5000`、`SAVEPOINT` 嵌套事务），提供 `UPDATE ... WHERE version=?` 原子 CAS 会话写、中文 bigram + 英文 FTS5 记忆索引及 `(user_id, session_id)` 隔离的 Trace 瀑布流。 |
@@ -290,6 +290,6 @@ pnpm bench:live         # 真实网关：100 轮串行 + 10 会话 × 10 轮并�
 - **测试与基准**：[`tests/`](tests/)（15 个离线测试套件 + 可选真实 API 冒烟测试 + [`tests/bench/`](tests/bench/) 规模与并发基准）
 - **工程文档**：
   - 压测方法与实测数据报告：[`docs/benchmarks.md`](docs/benchmarks.md)
-  - 架构取舍、压测驱动重构与缺陷审计记录（Engineering Notes）：[`docs/ai-workflow-log.md`](docs/ai-workflow-log.md)
+  - AI Prompt 与问题解决记录：[`docs/ai-prompt-and-problem-solving.md`](docs/ai-prompt-and-problem-solving.md)
   - 开发规范速查：[`CLAUDE.md`](CLAUDE.md)
 - **开源协议**：[MIT License](LICENSE)

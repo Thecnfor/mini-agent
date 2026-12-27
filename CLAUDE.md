@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-Requires Node.js 22.5+ (uses built-in `node:sqlite`) and `pnpm`.
+Requires Node.js 22.13+ (uses built-in `node:sqlite`, unflagged since 22.13) and `pnpm`.
 
 ```bash
 pnpm install
@@ -28,7 +28,7 @@ An agent harness written from scratch (no agent frameworks) with a TypeScript co
 
 **Turn flow**: `src/runtime/agent.ts` is a thin facade over `turn-runner.ts` (per-turn loop, CAS session appends, steering, memory recall), `circuit-breaker.ts`, and `todo-access.ts`. A turn: `ContextEngine` builds the wire messages → `LLMProvider` streams → `ToolExecutor` runs tool calls → results are appended to the session store → repeat until final answer, `maxStepsPerTurn`, or circuit breaker.
 
-**Prefix KV-cache invariant** (the main design constraint — read `docs/ai-workflow-log.md` before changing context/prompt code):
+**Prefix KV-cache invariant** (the main design constraint — read `docs/ai-prompt-and-problem-solving.md` before changing context/prompt code):
 - System prompt (`src/prompts/catalog.ts`, the single versioned prompt source) is frozen and static: no timestamps, todos, or memories.
 - `ToolRegistry.freeze()` sorts tool schemas deterministically and caches them.
 - Wire messages are append-only; old tool outputs are never rewritten during normal turns. Compaction only mutates the prefix at checkpoint time.
@@ -49,5 +49,5 @@ An agent harness written from scratch (no agent frameworks) with a TypeScript co
 
 - ESM with `NodeNext`: relative imports must use `.js` extensions even in `.ts`/`.tsx` files.
 - TypeScript strict + `noUncheckedIndexedAccess`; `tests/` is excluded from `tsconfig.json`.
-- User-facing CLI/docs text is in Chinese; prompts and code comments are in English.
-- `docs/ai-workflow-log.md` records architecture decisions and fixed defects; `docs/benchmarks.md` holds measured benchmark numbers.
+- User-facing CLI/docs text and code comments are in Chinese; LLM prompts remain in English.
+- `docs/ai-prompt-and-problem-solving.md` records AI prompts and problem-solving notes; `docs/benchmarks.md` holds measured benchmark numbers.

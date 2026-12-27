@@ -4,7 +4,7 @@ export type BreakerDecision =
   | { status: 'trip'; note: string };
 
 /**
- * Tracks consecutive identical failing tool calls to stop retry loops deterministically.
+ * 跟踪连续相同的失败工具调用，确定性地终止重试循环。
  */
 export class ToolLoopCircuitBreaker {
   private lastKey = '';

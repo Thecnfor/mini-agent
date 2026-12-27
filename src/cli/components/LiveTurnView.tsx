@@ -112,14 +112,14 @@ export const LiveTurnView = memo(function LiveTurnView({
   const hiddenCompletedCount = Math.max(0, completedTools.length - visibleCompletedTools.length);
   const hasWriteTool = runningTools.some((t) => t.toolName === 'todo');
 
-  // Keep total dynamic frame strictly below terminal height so Ink never triggers full-clear scrollback wipes.
+  // 动态帧总高度严格低于终端高度，避免 Ink 触发整屏清空导致回滚内容丢失。
   const stageRows = columns >= 88 ? 1 : 0;
   const thinkingRows = visibleThinking.length > 0 ? 1 + visibleThinking.length : 0;
   const toolRows =
     (hiddenCompletedCount > 0 ? 1 : 0) +
     visibleCompletedTools.length * 2 +
     runningTools.length;
-  const chromeRows = 12; // composer + status + footer + margins + hidden-line notice
+  const chromeRows = 12; // 输入框 + 状态栏 + 页脚 + 边距 + 折叠行提示
   const maxContentLines = Math.max(4, rows - (stageRows + thinkingRows + toolRows + chromeRows));
 
   const tail = useMemo(

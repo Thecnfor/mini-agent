@@ -50,7 +50,7 @@ describe('Session optimistic CAS, SQLite Trace persistence, and AgentRuntime uni
         { expectedVersion: a0.version },
       );
 
-      // Second independent DB connection sees updated version and rejects stale expectedVersion.
+      // 第二个独立数据库连接看到更新后的版本，并拒绝过期的 expectedVersion。
       await expect(
         handleB.sessionStore.append(
           'u1',

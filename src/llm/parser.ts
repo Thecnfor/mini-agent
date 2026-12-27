@@ -20,8 +20,8 @@ function trailingPartialTagLength(buffer: string, tag: string): number {
 }
 
 /**
- * Incremental splitter for `<think>...</think>` blocks split across SSE chunks.
- * Buffers only the minimal suffix needed to avoid leaking partial tag prefixes.
+ * 跨 SSE 分片 `<think>...</think>` 块的增量拆分器。
+ * 仅缓冲最小后缀，避免泄露不完整的标签前缀。
  */
 export class ThinkTagStreamSplitter {
   private inThink = false;
@@ -87,7 +87,7 @@ function stripThinkBlocks(raw: string): { content: string; extractedThinking: st
     const closeIdx = raw.indexOf(THINK_CLOSE, innerStart);
 
     if (closeIdx === -1) {
-      // Unclosed <think> block: treat remainder as thinking so it never leaks to user content.
+      // 未闭合的 <think> 块：余下内容全部视为思考，避免泄露到用户可见内容。
       const tail = raw.slice(innerStart).trim();
       if (tail) {
         extractedThinking.push(tail);

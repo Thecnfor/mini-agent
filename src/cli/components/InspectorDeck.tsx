@@ -257,7 +257,7 @@ export function InspectorDeck({
         </ClickableBox>
       </Box>
 
-      {/* TAB 1: Context & Cache */}
+      {/* 页签 1：上下文与缓存 */}
       {activeTab === 'context' ? (
         inspection ? (
           <Box flexDirection="column">
@@ -367,7 +367,7 @@ export function InspectorDeck({
         )
       ) : null}
 
-      {/* TAB 2: Tools & Scheduler */}
+      {/* 页签 2：工具与调度 */}
       {activeTab === 'tools' ? (
         <Box flexDirection="column">
           <Box justifyContent="space-between" marginBottom={1}>
@@ -450,7 +450,7 @@ export function InspectorDeck({
         </Box>
       ) : null}
 
-      {/* TAB 3: Trace Waterfall */}
+      {/* 页签 3：Trace 瀑布流 */}
       {activeTab === 'trace' ? (
         <Box flexDirection="column">
           {recentSpans.length === 0 ? (
@@ -521,7 +521,7 @@ export function InspectorDeck({
         </Box>
       ) : null}
 
-      {/* TAB 4: Real Memory Readout (MiniSearch + JSONL persistence) */}
+      {/* 页签 4：真实记忆读出（SQLite FTS5 持久化） */}
       {activeTab === 'memory' ? (
         <Box flexDirection="column">
           <Box gap={1} marginBottom={0}>

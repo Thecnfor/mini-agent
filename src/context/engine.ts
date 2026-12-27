@@ -63,8 +63,8 @@ export interface BuiltContext {
 }
 
 /**
- * Deep module owning prompt assembly, append-only prefix hashing,
- * 2-phase checkpoint compaction, and exact token inspection.
+ * 核心模块：负责提示词装配、Append-Only 前缀哈希、
+ * 两阶段检查点压缩与精确 Token 检查。
  */
 export class ContextEngine {
   readonly systemPrompt: string;

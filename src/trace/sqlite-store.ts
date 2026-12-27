@@ -4,8 +4,8 @@ import { normalizeTraceQueryOptions, type TraceQueryOptions, type TraceReader, t
 import type { TraceSpan } from './types.js';
 
 /**
- * Persistent SQLite trace sink & reader.
- * Survives process restarts so the Inspector waterfall can replay prior turns.
+ * 持久化 SQLite Trace 读写存储。
+ * 跨进程重启保留，供 Inspector 瀑布流回放历史轮次。
  */
 export class SqliteTraceStore implements TraceSink, TraceReader {
   private readonly database: AgentDatabase;

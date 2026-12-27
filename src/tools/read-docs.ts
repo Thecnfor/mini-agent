@@ -6,7 +6,7 @@ import type { ToolDefinition } from './types.js';
 
 export interface ReadDocsToolConfig {
   workspaceRoot: string;
-  /** Relative paths under workspaceRoot exposed to the tool (default: ['README.md', 'docs']). */
+  /** 暴露给工具的 workspaceRoot 相对路径（默认 ['README.md', 'docs']）。 */
   allowedPaths?: readonly string[];
   maxLinesPerRead?: number;
 }
@@ -47,7 +47,7 @@ async function resolveCanonicalRoots(
         allowedReal.push(candidateReal);
       }
     } catch {
-      // Skip missing optional doc roots cleanly.
+      // 干净跳过不存在的可选文档根目录。
     }
   }
 
@@ -295,7 +295,7 @@ export function createReadDocsTool(config: ReadDocsToolConfig): ToolDefinition<t
         };
       }
 
-      // action === 'search'
+      // action === 'search' 分支
       const needle = input.query!.toLowerCase();
       const files = await collectAllowedFiles(rootReal, allowedReal);
       const matches: Array<{ path: string; line: number; text: string }> = [];

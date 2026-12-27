@@ -62,8 +62,8 @@ function formatErrorEnvelope(
 }
 
 /**
- * Head+tail smart truncation keeping ~75% head and ~20% tail so headers and
- * final summaries/snapshots survive without blowing up the context window.
+ * 头+尾智能截断：保留约 75% 头部与 20% 尾部，
+ * 让标题与末尾摘要/快照得以保留，同时控制上下文体积。
  */
 function truncateText(text: string, maxChars: number): { text: string; truncated: boolean; originalChars: number } {
   const originalChars = text.length;
@@ -145,10 +145,10 @@ export class ToolExecutor {
   }
 
   /**
-   * Barrier-chunked causal-order batch scheduling:
-   * consecutive read calls execute concurrently; write calls (and validation errors)
-   * execute serially as causal barriers so `[todo.add, todo.list]` always sees the write.
-   * Returned results strictly match the original toolCalls index order.
+   * 屏障分段因果调度：
+   * 连续 read 调用并发执行；write 调用（及校验失败）作为因果屏障串行执行，
+   * 确保 `[todo.add, todo.list]` 必定看到写入结果。
+   * 返回结果严格保持原始 toolCalls 下标顺序。
    */
   async executeBatch(
     toolCalls: readonly ToolCallRequest[],
@@ -311,7 +311,7 @@ export class ToolExecutor {
       idempotencyKey,
     };
 
-    // Q4 keyed idempotency guard: replay completed output or block concurrent duplicate execution.
+    // keyed 幂等守卫：回放已完成输出，或阻止并发的重复执行。
     const isKeyed = classification.idempotency === 'keyed' && Boolean(classification.semanticKey);
     if (isKeyed) {
       const claim = await this.idempotencyStore.claim(idempotencyKey, this.idempotencyTtlMs);

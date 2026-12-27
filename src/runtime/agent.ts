@@ -47,7 +47,7 @@ export interface AgentRuntimeConfig {
   systemPrompt?: string;
   maxStepsPerTurn?: number;
   busyPolicy?: SessionBusyPolicy;
-  /** Default `'auto'` retains intra-turn reasoning_content while stripping across turns. */
+  /** 默认 `'auto'`：同轮保留 reasoning_content，跨轮剥离。 */
   retainReasoningInTurn?: boolean | 'auto';
   compaction?: Partial<CompactionConfig>;
 }
@@ -59,7 +59,7 @@ export interface RunTurnRequest {
   traceId?: string;
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
-  /** Optional human-in-the-loop hook drained at safe loop boundaries. */
+  /** 可选的人机协同钩子，在安全循环边界消费注入指令。 */
   consumeSteering?: () => string[];
 }
 
@@ -87,8 +87,8 @@ export interface ToolDescriptor {
 }
 
 /**
- * Slim, deep facade over the 4-step Agent Runtime, ContextEngine, ToolExecutor,
- * SessionStore, SessionLock, MemoryStore, and TraceSink seams.
+ * 4 步 Agent Runtime 的薄门面，统一编排 ContextEngine、ToolExecutor、
+ * SessionStore、SessionLock、MemoryStore 与 TraceSink。
  */
 export class AgentRuntime {
   private readonly llmProvider: LLMProvider;

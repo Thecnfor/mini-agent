@@ -41,9 +41,9 @@ function buildFtsQuery(query: string): string | null {
 }
 
 /**
- * Persistent memory store backed by SQLite FTS5 + `bm25()` ranking.
- * Pre-tokenizes mixed Chinese (bigrams) and Latin words into `tokens` so
- * FTS5 inverted indexes match both short CJK queries and English keywords.
+ * 基于 SQLite FTS5 + `bm25()` 排序的持久化记忆存储。
+ * 将中文（bigram）与拉丁词预分词写入 `tokens`，
+ * 使 FTS5 倒排索引同时匹配短中文查询与英文关键词。
  */
 export class SqliteMemoryStore implements MemoryStore {
   private readonly database: AgentDatabase;
@@ -146,7 +146,7 @@ export class SqliteMemoryStore implements MemoryStore {
 
     if (rows.length === 0) return [];
 
-    // SQLite bm25() returns negative scores (more negative = more relevant).
+    // SQLite bm25() 返回负分（越负越相关）。
     const bestAbs = Math.max(0.0001, ...rows.map((r) => Math.abs(r.rank)));
     return rows.slice(0, 3).map((row) => ({
       id: row.id,

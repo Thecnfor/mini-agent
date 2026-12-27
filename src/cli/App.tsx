@@ -32,8 +32,8 @@ export interface AppProps {
 const DISABLE_MOUSE_SEQ = '\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l';
 
 /**
- * Enables terminal mouse tracking ONLY while an interactive overlay/TUI is open,
- * so normal chat preserves 100% native scrolling and drag-select text copying.
+ * 仅在交互浮层 / TUI 打开时启用终端鼠标跟踪，
+ * 使常规对话完整保留终端原生滚轮滚动与拖选复制。
  */
 function MouseModeSync({ enabled }: { enabled: boolean }) {
   const mouse = useMouse();

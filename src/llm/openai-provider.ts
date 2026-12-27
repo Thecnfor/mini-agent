@@ -17,7 +17,7 @@ export interface OpenAIProviderConfig {
   model: string;
   timeoutMs?: number;
   maxRetries?: number;
-  /** Optional injection point for deterministic offline testing. */
+  /** 可选注入点，用于确定性的离线测试。 */
   client?: OpenAI;
 }
 

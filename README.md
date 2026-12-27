@@ -291,5 +291,6 @@ pnpm bench:live         # 真实网关：100 轮串行 + 10 会话 × 10 轮并�
 - **工程文档**：
   - 压测方法与实测数据报告：[`docs/benchmarks.md`](docs/benchmarks.md)
   - AI Prompt 与问题解决记录：[`docs/ai-prompt-and-problem-solving.md`](docs/ai-prompt-and-problem-solving.md)
+  - 架构设计题作答（第 7 题：硬件主板语音流接入与 ASR 会话）：[`架构设计题-第七题.md`](架构设计题-第七题.md)
   - 开发规范速查：[`CLAUDE.md`](CLAUDE.md)
 - **开源协议**：[MIT License](LICENSE)

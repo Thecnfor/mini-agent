@@ -337,6 +337,12 @@ export class SqliteSessionStore implements SessionStore {
         safeUser,
         safeOld,
       );
+      // 记忆上挂着来源会话 id，重命名后必须一起迁移，否则记忆会指向不存在的会话。
+      db.prepare(`UPDATE memories SET session_id = ? WHERE user_id = ? AND session_id = ?`).run(
+        safeNew,
+        safeUser,
+        safeOld,
+      );
     });
   }
 

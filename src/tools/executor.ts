@@ -65,18 +65,63 @@ function formatErrorEnvelope(
  * 头+尾智能截断：保留约 75% 头部与 20% 尾部，
  * 让标题与末尾摘要/快照得以保留，同时控制上下文体积。
  */
+function truncationMarker(omitted: number, originalChars: number): string {
+  return `\n...[truncated ${omitted} chars of ${originalChars}; narrow your query or line range if more detail is needed]...\n`;
+}
+
+function compactTruncationMarker(omitted: number, originalChars: number): string {
+  return `\n...[truncated ${omitted} of ${originalChars} chars]...\n`;
+}
+
+/**
+ * 头尾保留式截断。保证：最终文本长度 <= maxChars（提示串本身也计入预算）。
+ * 之前 head 取 max(80, 0.75m)、tail 取 max(40, 0.2m) 再加提示串，
+ * 当 maxChars 小于约 400 时结果会反过来超过上限。
+ * 预算不足以放下详细提示串时（例如 maxChars=50 的小阈值或不可信包裹占掉一半预算），
+ * 改用紧凑提示串，尽量保住头尾两段。
+ */
 function truncateText(text: string, maxChars: number): { text: string; truncated: boolean; originalChars: number } {
   const originalChars = text.length;
   if (originalChars <= maxChars) {
     return { text, truncated: false, originalChars };
   }
-  const headChars = Math.max(80, Math.floor(maxChars * 0.75));
-  const tailChars = Math.max(40, Math.floor(maxChars * 0.2));
-  const omitted = Math.max(0, originalChars - headChars - tailChars);
+  if (maxChars <= 0) {
+    return { text: '', truncated: true, originalChars };
+  }
+
+  let makeMarker = maxChars >= 260 ? truncationMarker : compactTruncationMarker;
+  let marker = makeMarker(originalChars, originalChars);
+  if (marker.length >= maxChars && makeMarker === truncationMarker) {
+    makeMarker = compactTruncationMarker;
+    marker = makeMarker(originalChars, originalChars);
+  }
+  if (marker.length >= maxChars) {
+    // 预算连紧凑提示串都放不下：退化为纯硬截断。
+    return { text: text.slice(0, maxChars), truncated: true, originalChars };
+  }
+
+  // 省略数 = originalChars - (head + tail) = originalChars - (maxChars - marker.length)，只依赖 marker 长度。
+  for (let i = 0; i < 4; i++) {
+    const omitted = Math.max(0, originalChars - (maxChars - marker.length));
+    const next = makeMarker(omitted, originalChars);
+    if (next.length === marker.length) {
+      marker = next;
+      break;
+    }
+    marker = next;
+  }
+  if (marker.length > maxChars) {
+    return { text: text.slice(0, maxChars), truncated: true, originalChars };
+  }
+
+  const available = maxChars - marker.length;
+  const headChars = Math.ceil(available * 0.75);
+  const tailChars = available - headChars;
   const head = text.slice(0, headChars);
-  const tail = text.slice(originalChars - tailChars);
+  const tail = tailChars > 0 ? text.slice(originalChars - tailChars) : '';
+  const composed = `${head}${marker}${tail}`;
   return {
-    text: `${head}\n...[truncated ${omitted} chars of ${originalChars}; narrow your query or line range if more detail is needed]...\n${tail}`,
+    text: composed.length <= maxChars ? composed : composed.slice(0, maxChars),
     truncated: true,
     originalChars,
   };
@@ -277,7 +322,10 @@ export class ToolExecutor {
     maxOutputChars: number,
     replayed = false,
   ): ToolResultEnvelope {
-    const truncated = truncateText(output.text, maxOutputChars);
+    // 不可信包裹的标签开销也落在 maxOutputChars 预算之内。
+    const wrapperOverhead = tool.untrustedOutput ? wrapUntrustedToolOutput(tool.name, '').length : 0;
+    const textBudget = Math.max(1, maxOutputChars - wrapperOverhead);
+    const truncated = truncateText(output.text, textBudget);
     const finalText = tool.untrustedOutput
       ? wrapUntrustedToolOutput(tool.name, truncated.text)
       : truncated.text;
@@ -424,6 +472,11 @@ export class ToolExecutor {
               'Do NOT retry with a new idempotencyKey. Inspect current state first before attempting any compensating action.',
             ),
           };
+        }
+        // keyed 但只读（sideEffect === 'read'）：超时不构成歧义，释放幂等键后可安全重试。
+        // 否则键会在 TTL 内停留在 in_progress，后续同键调用全部被判 AMBIGUOUS_OUTCOME。
+        if (isKeyed && !isKeyedWrite) {
+          await this.idempotencyStore.release(idempotencyKey);
         }
         return {
           toolCall,

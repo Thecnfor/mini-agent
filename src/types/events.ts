@@ -101,7 +101,7 @@ export type AgentEvent =
       type: 'turn_end';
       traceId: string;
       turnId: string;
-      status: 'completed' | 'max_steps' | 'aborted' | 'error';
+      status: 'completed' | 'max_steps' | 'circuit_breaker' | 'aborted' | 'error';
       steps: number;
       totalDurationMs: number;
       finalAnswer: string;

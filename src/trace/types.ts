@@ -48,7 +48,7 @@ export type TraceSpan =
     })
   | (BaseSpan & {
       kind: 'turn_summary';
-      status: 'completed' | 'max_steps' | 'aborted' | 'error';
+      status: 'completed' | 'max_steps' | 'circuit_breaker' | 'aborted' | 'error';
       steps: number;
       totalDurationMs: number;
     })

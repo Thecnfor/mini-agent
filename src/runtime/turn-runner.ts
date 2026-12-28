@@ -49,7 +49,7 @@ export interface TurnExecutionResult {
   turnId: string;
   sessionId: string;
   userId: string;
-  status: 'completed' | 'max_steps' | 'aborted' | 'error';
+  status: 'completed' | 'max_steps' | 'circuit_breaker' | 'aborted' | 'error';
   finalAnswer: string;
   steps: number;
   totalDurationMs: number;
@@ -208,7 +208,7 @@ export async function executeAgentTurn(
         strategy: 'mask_checkpoint',
         tokensBefore: cp.tokensBefore,
         tokensAfter: cp.tokensAfter,
-        compactedMessages: cp.maskedMessageIds.length,
+        compactedMessages: cp.maskCheckpoint.maskedMessageIds.length,
       });
     }
 
@@ -570,6 +570,9 @@ export async function executeAgentTurn(
       // 收尾总结失败时保留确定性兜底文案。
     }
 
+    const stopStatus: TurnExecutionResult['status'] = stoppedByCircuitBreaker
+      ? 'circuit_breaker'
+      : 'max_steps';
     const fallbackMsg: AssistantStoredMessage = {
       id: makeRuntimeId('msg'),
       turnId: req.turnId,
@@ -585,7 +588,7 @@ export async function executeAgentTurn(
       type: 'turn_end',
       traceId: req.traceId,
       turnId: req.turnId,
-      status: 'max_steps',
+      status: stopStatus,
       steps,
       totalDurationMs,
       finalAnswer,
@@ -597,7 +600,7 @@ export async function executeAgentTurn(
       userId: req.userId,
       sessionId: req.sessionId,
       timestamp: new Date().toISOString(),
-      status: 'max_steps',
+      status: stopStatus,
       steps,
       totalDurationMs,
     });
@@ -607,7 +610,7 @@ export async function executeAgentTurn(
       turnId: req.turnId,
       sessionId: req.sessionId,
       userId: req.userId,
-      status: 'max_steps',
+      status: stopStatus,
       finalAnswer,
       steps,
       totalDurationMs,
@@ -643,7 +646,7 @@ export async function executeAgentTurn(
       type: 'turn_end',
       traceId: req.traceId,
       turnId: req.turnId,
-      status,
+      status: 'aborted',
       steps,
       totalDurationMs,
       finalAnswer: '',

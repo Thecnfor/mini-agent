@@ -13,7 +13,7 @@
  *   C9 无抖动：同一状态连续压缩不会产出相同锚点，且第二次仍严格缩小
  */
 import { describe, expect, it } from 'vitest';
-import * as fc from './_prop.js';
+import * as fc from 'fast-check';
 import { ContextEngine } from '../../src/context/engine.js';
 import { compactIfNeeded } from '../../src/context/compactor.js';
 import { formatMaskedToolOutput, sanitizeToolCallPairs, sliceAfterCompaction } from '../../src/context/builder.js';

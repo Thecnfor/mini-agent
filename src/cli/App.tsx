@@ -1,4 +1,5 @@
 import { useMouse } from '@ink-tools/ink-mouse';
+import { useMachine } from '@xstate/react';
 import { Box, Static, useApp, useInput, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { filterSlashCommands } from './commands.js';
@@ -15,6 +16,16 @@ import { SlashPalette } from './components/SlashPalette.js';
 import { StatusHud } from './components/StatusHud.js';
 import type { CliRuntimeConfig, ConfigProfile } from './config.js';
 import { STARTER_PROMPTS } from './formatters.js';
+import {
+  assertNever,
+  decideCtrlC,
+  decideEscape,
+  isComposerActive,
+  isModalOverlay,
+  isSlashPaletteActive,
+  shouldEnableMouseTracking,
+} from './state/interaction.js';
+import { createInteractionMachine } from './state/interaction-machine.js';
 import { makeNextWindowId, useAgentController } from './hooks/useAgentController.js';
 import { useSlashCommands } from './hooks/useSlashCommands.js';
 import { getEncryptedConfigPath } from './secret-store.js';
@@ -78,9 +89,13 @@ export function App({
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
 
-  const [overlay, setOverlay] = useState<ActiveOverlay>(
-    initialConfig.apiKey.trim().length > 0 ? 'none' : 'config',
+  // 浮层/焦点交互由 XState 状态图承载，避免散落布尔值拼出非法 UI 状态。
+  const interactionMachine = useMemo(
+    () => createInteractionMachine(initialConfig.apiKey.trim().length > 0 ? 'none' : 'config'),
+    [initialConfig.apiKey],
   );
+  const [interaction, sendInteraction] = useMachine(interactionMachine);
+  const overlay = interaction.value as ActiveOverlay;
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('context');
   const [showThinking, setShowThinking] = useState(false);
   const [staticKey, setStaticKey] = useState(0);
@@ -91,18 +106,25 @@ export function App({
 
   const clearView = useCallback(() => onClearScreen?.(), [onClearScreen]);
   const bumpStaticKey = useCallback(() => setStaticKey((k) => k + 1), []);
+  const setOverlay = useCallback(
+    (next: ActiveOverlay) => {
+      if (next === 'none') sendInteraction({ type: 'CLOSE' });
+      else sendInteraction({ type: 'OPEN', overlay: next });
+    },
+    [sendInteraction],
+  );
   const openOverlay = useCallback(
     (next: ActiveOverlay) => {
       clearView();
       setOverlay(next);
     },
-    [clearView],
+    [clearView, setOverlay],
   );
   const closeOverlay = useCallback(() => {
     clearView();
     setOverlay('none');
     bumpStaticKey();
-  }, [bumpStaticKey, clearView]);
+  }, [bumpStaticKey, clearView, setOverlay]);
 
   const controller = useAgentController({
     initialConfig,
@@ -136,11 +158,7 @@ export function App({
 
   const isBusy = controller.activeLive.isBusy;
 
-  const slashActive =
-    overlay === 'none' &&
-    inputValue.startsWith('/') &&
-    !inputValue.includes('\n') &&
-    !inputValue.includes(' ');
+  const slashActive = isSlashPaletteActive(overlay, inputValue);
   const matchedCommands = useMemo(
     () => (slashActive ? filterSlashCommands(inputValue) : []),
     [slashActive, inputValue],
@@ -179,42 +197,52 @@ export function App({
 
   useInput((input, key) => {
     if (key.ctrl && input === 'c') {
-      if (isBusy) {
-        controller.abortActiveSession('Aborted by Ctrl+C');
-        return;
+      const decision = decideCtrlC(
+        { overlay, exitArmed },
+        { isBusy, hasInput: inputValue.length > 0 },
+      );
+      switch (decision.type) {
+        case 'abort_active':
+          controller.abortActiveSession('Aborted by Ctrl+C');
+          return;
+        case 'clear_input':
+          setInputValue('');
+          return;
+        case 'exit':
+          if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+          exit();
+          return;
+        case 'arm_exit':
+          setExitArmed(true);
+          if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+          exitTimerRef.current = setTimeout(() => setExitArmed(false), 2000);
+          return;
+        default:
+          return assertNever(decision);
       }
-      if (overlay === 'none' && inputValue.length > 0) {
-        setInputValue('');
-        return;
-      }
-      if (exitArmed) {
-        if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
-        exit();
-        return;
-      }
-      setExitArmed(true);
-      if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
-      exitTimerRef.current = setTimeout(() => setExitArmed(false), 2000);
-      return;
     }
 
-    if (overlay === 'config' || overlay === 'model' || overlay === 'sessions' || overlay === 'inspector') {
+    if (isModalOverlay(overlay)) {
       return;
     }
 
     if (key.escape) {
-      if (overlay !== 'none') {
-        closeOverlay();
-        return;
+      const decision = decideEscape(overlay, { isBusy, hasInput: inputValue.length > 0 });
+      switch (decision.type) {
+        case 'close_overlay':
+          closeOverlay();
+          return;
+        case 'abort_active':
+          controller.abortActiveSession('Aborted by Esc');
+          return;
+        case 'clear_input':
+          setInputValue('');
+          return;
+        case 'noop':
+          return;
+        default:
+          return assertNever(decision);
       }
-      if (isBusy) {
-        controller.abortActiveSession('Aborted by Esc');
-        return;
-      }
-      if (inputValue.length > 0) {
-        setInputValue('');
-      }
-      return;
     }
 
     if (overlay === 'help') {
@@ -287,7 +315,8 @@ export function App({
     }
   });
 
-  const anyOverlayOpen = overlay !== 'none';
+  const anyOverlayOpen = shouldEnableMouseTracking(overlay);
+  const composerActive = isComposerActive(overlay);
   const showEmpty = controller.activeHistory.length === 0 && !isBusy && overlay === 'none';
   const openTodoCount = controller.todosList.filter((t) => t.status === 'open').length;
   const backgroundRunningCount = Object.entries(controller.liveBySession).filter(
@@ -456,7 +485,7 @@ export function App({
             history={controller.promptHistory}
             queuedPrompts={controller.activeQueue}
             isBusy={isBusy}
-            isActive={!anyOverlayOpen}
+            isActive={composerActive}
             slashActive={showSlashPalette}
           />
 

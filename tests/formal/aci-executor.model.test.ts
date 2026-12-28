@@ -11,7 +11,7 @@
  *   A7 不可信输出：始终被 <untrusted_tool_output> 包裹，工具名被净化
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import * as fc from './_prop.js';
+import * as fc from 'fast-check';
 import { z } from 'zod';
 import { ToolExecutor } from '../../src/tools/executor.js';
 import { InMemoryIdempotencyStore, SqliteIdempotencyStore } from '../../src/tools/idempotency.js';

@@ -9,3 +9,4 @@ docs/requirements
 coverage/
 *.log
 .DS_Store
+.formal-out/

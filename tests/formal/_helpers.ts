@@ -2,7 +2,7 @@
  * 形式化测试共享工具。
  *
  * 约定：本目录下的测试只依赖公开接口，不修改 src/。
- * 运行：pnpm vitest run tests/formal（零额外依赖，属性测试见 ./_prop.ts）
+ * 运行：pnpm vitest run tests/formal（属性测试使用 fast-check）
  */
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

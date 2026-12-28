@@ -1,7 +1,7 @@
 /**
  * 形式化测试 01：会话存储的乐观 CAS（模型测试）
  *
- * 方法：显式参考模型 + 随机操作序列（见 ./_prop.ts，失败时输出 seed 与反例）。
+ * 方法：显式参考模型 + fast-check 随机操作序列（失败时 fast-check 输出 seed 与反例）。
  *
  * 不变量：
  *   I1 append-only：已存消息序列 == 参考模型日志（无丢失、无重复、无乱序）
@@ -11,7 +11,7 @@
  *   I5 无 CAS 追加（last-writer-wins）会让其他 handle 的缓存版本失效，但不破坏 I1/I2
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import * as fc from './_prop.js';
+import * as fc from 'fast-check';
 import { InMemorySessionStore } from '../../src/session/memory-store.js';
 import { createSqliteStores } from '../../src/storage/factory.js';
 import type { SessionRecord, SessionStore } from '../../src/session/types.js';
@@ -118,7 +118,7 @@ async function runScript(stores: readonly [SessionStore, SessionStore], ops: rea
 }
 
 describe('会话存储：乐观 CAS 的模型测试', () => {
-  it('InMemorySessionStore：随机操作序列下 I1–I5 恒成立', async () => {
+  it('I1 + I2 + I4 + I5：InMemorySessionStore 随机操作序列下不变量恒成立', async () => {
     await fc.assert(
       fc.asyncProperty(fc.array(opArb, { minLength: 1, maxLength: 30 }), async (ops) => {
         const store = new InMemorySessionStore();
@@ -128,7 +128,7 @@ describe('会话存储：乐观 CAS 的模型测试', () => {
     );
   });
 
-  it('SqliteSessionStore（两个独立连接）：随机操作序列下 I1–I5 恒成立', async () => {
+  it('I1 + I2 + I4 + I5：SqliteSessionStore（两个独立连接）随机操作序列下不变量恒成立', async () => {
     await fc.assert(
       fc.asyncProperty(fc.array(opArb, { minLength: 1, maxLength: 25 }), async (ops) => {
         const dir = await makeTempDir();
@@ -145,7 +145,7 @@ describe('会话存储：乐观 CAS 的模型测试', () => {
     );
   });
 
-  it('过期 expectedVersion 被拒绝且不产生副作用（两种存储一致）', async () => {
+  it('I3：过期 expectedVersion 被拒绝且不产生副作用（两种存储一致）', async () => {
     const dir = await makeTempDir();
     const bundle = createSqliteStores(dir);
     const stores: SessionStore[] = [new InMemorySessionStore(), bundle.sessionStore];
@@ -174,7 +174,7 @@ describe('会话存储：乐观 CAS 的模型测试', () => {
     bundle.close();
   });
 
-  it('删除会话后用旧版本号追加：必须冲突，且会话保持不存在（两种存储一致）', async () => {
+  it('I3：删除会话后用旧版本号追加必须冲突，且会话保持不存在（两种存储一致）', async () => {
     const dir = await makeTempDir();
     const bundle = createSqliteStores(dir);
     const stores: SessionStore[] = [new InMemorySessionStore(), bundle.sessionStore];

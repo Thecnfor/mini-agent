@@ -10,7 +10,7 @@
  *   L6 中止语义：排队中被中止 -> ABORTED，且不破坏后续队列；运行中被中止 -> 信号触发、锁释放
  */
 import { describe, expect, it } from 'vitest';
-import * as fc from './_prop.js';
+import * as fc from 'fast-check';
 import { SessionLockManager } from '../../src/session/lock.js';
 import { AgentError } from '../../src/types/errors.js';
 import { expectRejectCode, sleep } from './_helpers.js';

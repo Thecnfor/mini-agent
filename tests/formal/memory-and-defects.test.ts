@@ -18,7 +18,7 @@
  *   D6 弱相关记忆仍通过 0.45 召回门限
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import * as fc from './_prop.js';
+import * as fc from 'fast-check';
 import { z } from 'zod';
 import { InMemoryMemoryStore } from '../../src/context/memory.js';
 import { InMemorySessionStore } from '../../src/session/memory-store.js';

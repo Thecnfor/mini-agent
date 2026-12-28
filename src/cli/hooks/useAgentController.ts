@@ -34,6 +34,8 @@ import {
   type SessionLiveState,
   type ToolRecord,
 } from '../types.js';
+import { LatestGate } from '../state/latest-gate.js';
+import { TurnGate, type StartedTurn } from '../state/turn-gate.js';
 
 export function makeEntryId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -106,9 +108,11 @@ export function useAgentController(opts: UseAgentControllerOptions) {
     bundleRef.current = bundle;
   }, [bundle]);
 
-  const queuedBySessionRef = useRef<Record<string, string[]>>({});
+  const turnGateRef = useRef<TurnGate>(new TurnGate());
+  const switchGateRef = useRef<LatestGate>(new LatestGate());
+  const inspectionGateRef = useRef<LatestGate>(new LatestGate());
+  const hubGateRef = useRef<LatestGate>(new LatestGate());
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
-  const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const didInitialLoad = useRef(false);
 
   const maxSteps = bundle?.agent.getMaxStepsPerTurn() ?? 6;
@@ -133,38 +137,43 @@ export function useAgentController(opts: UseAgentControllerOptions) {
     [maxSteps],
   );
 
-  const setSessionQueue = useCallback((targetSession: string, nextQueue: string[]) => {
-    queuedBySessionRef.current = { ...queuedBySessionRef.current, [targetSession]: nextQueue };
-    setQueuedBySession((prev) => ({ ...prev, [targetSession]: nextQueue }));
+  const syncQueue = useCallback((targetSession: string) => {
+    const next = turnGateRef.current.queueOf(targetSession);
+    setQueuedBySession((prev) => {
+      const current = prev[targetSession] ?? [];
+      if (current.length === next.length && current.every((item, i) => item === next[i])) return prev;
+      return { ...prev, [targetSession]: next };
+    });
   }, []);
 
   const abortAllActiveTurns = useCallback(
     (reason = 'Aborted due to runtime switch') => {
       const currentBundle = bundleRef.current;
-      for (const [sid, controller] of abortControllersRef.current.entries()) {
-        controller.abort();
+      const activeSessions = turnGateRef.current.activeSessionIds();
+      turnGateRef.current.abortAll();
+      for (const sid of activeSessions) {
         currentBundle?.agent.abortSession(config.userId, sid, reason);
       }
-      abortControllersRef.current.clear();
-      queuedBySessionRef.current = {};
       setQueuedBySession({});
+      for (const sid of activeSessions) syncQueue(sid);
     },
-    [config.userId],
+    [config.userId, syncQueue],
   );
 
   const abortActiveSession = useCallback(
     (reason = 'Aborted by caller') => {
       const sid = activeSessionRef.current;
-      setSessionQueue(sid, []);
-      abortControllersRef.current.get(sid)?.abort();
+      turnGateRef.current.abort(sid);
+      syncQueue(sid);
       bundleRef.current?.agent.abortSession(config.userId, sid, reason);
     },
-    [config.userId, setSessionQueue],
+    [config.userId, syncQueue],
   );
 
   const refreshInspectionData = useCallback(
     async (targetBundle: AgentBundle | null, targetSession: string) => {
       if (!targetBundle) return;
+      const ticket = inspectionGateRef.current.issue();
       try {
         const [ctxInfo, todos, sessions, memories] = await Promise.all([
           targetBundle.agent.inspectContext(config.userId, targetSession),
@@ -172,6 +181,8 @@ export function useAgentController(opts: UseAgentControllerOptions) {
           targetBundle.agent.listSessions(config.userId),
           targetBundle.agent.listMemories(config.userId),
         ]);
+        // 旧请求的慢回包不得覆盖更新一次刷新结果。
+        if (!inspectionGateRef.current.isCurrent(ticket)) return;
         setToolDescriptors(targetBundle.agent.getToolDescriptors());
         setStoredMemories(memories);
         if (activeSessionRef.current === targetSession) {
@@ -209,8 +220,11 @@ export function useAgentController(opts: UseAgentControllerOptions) {
       const activeConfig = switchOpts?.targetConfig ?? config;
       if (!activeBundle) return;
 
+      const ticket = switchGateRef.current.issue();
       setOpenTabs((prev) => (prev.includes(nextSessionId) ? prev : [...prev, nextSessionId]));
       await ensureSessionHydrated(activeBundle, activeConfig, nextSessionId);
+      // 连点/快速切换时，只有最后一次 switchSession 的慢回包允许落地。
+      if (!switchGateRef.current.isCurrent(ticket)) return;
 
       if (switchOpts?.notice) {
         appendSessionEntries(nextSessionId, {
@@ -271,16 +285,12 @@ export function useAgentController(opts: UseAgentControllerOptions) {
     }
   }, [appendSessionEntries, bundle, config, ensureSessionHydrated, initialConfigError, refreshInspectionData, sessionId]);
 
-  const runUserPrompt = useCallback(
-    async (rawInput: string, targetSessionId = activeSessionRef.current) => {
-      const prompt = rawInput.trim();
-      const activeBundle = bundleRef.current;
-      if (!prompt || !activeBundle) return;
-      if (abortControllersRef.current.has(targetSessionId)) {
-        const currentQueue = queuedBySessionRef.current[targetSessionId] ?? [];
-        setSessionQueue(targetSessionId, [...currentQueue, prompt]);
-        return;
-      }
+  const runTurn = useCallback(
+    async function runOneTurn(turn: StartedTurn, targetSessionId: string, activeBundle: AgentBundle): Promise<void> {
+      const prompt = turn.prompt;
+      const requestId = turn.requestId;
+      const controller = turn.controller;
+      const turnGate = turnGateRef.current;
 
       setPromptHistory((prev) => (prev[prev.length - 1] === prompt ? prev : [...prev.slice(-49), prompt]));
       appendSessionEntries(targetSessionId, {
@@ -291,8 +301,6 @@ export function useAgentController(opts: UseAgentControllerOptions) {
       });
 
       const startedAt = Date.now();
-      const controller = new AbortController();
-      abortControllersRef.current.set(targetSessionId, controller);
 
       let stepThinking = '';
       let stepContent = '';
@@ -346,6 +354,8 @@ export function useAgentController(opts: UseAgentControllerOptions) {
       setRecalledBySession((prev) => ({ ...prev, [targetSessionId]: [] }));
 
       const onEvent = (event: AgentEvent) => {
+        // 旧请求（已结束/已中止/被新请求替换）的迟到事件一律丢弃，不能串台到当前 UI。
+        if (!turnGate.acceptsEvent(targetSessionId, requestId)) return;
         switch (event.type) {
           case 'memory_recalled':
             setRecalledBySession((prev) => ({ ...prev, [targetSessionId]: event.snippets }));
@@ -454,13 +464,15 @@ export function useAgentController(opts: UseAgentControllerOptions) {
           signal: controller.signal,
           onEvent,
           consumeSteering: () => {
-            const pending = queuedBySessionRef.current[targetSessionId] ?? [];
+            const pending = turnGate.consumeSteering(targetSessionId);
             if (pending.length === 0) return [];
-            setSessionQueue(targetSessionId, []);
+            syncQueue(targetSessionId);
             return pending;
           },
         });
 
+        // 已中止/已失去所有权的轮次即使 resolve 也不能回写历史。
+        if (!turnGate.acceptsEvent(targetSessionId, requestId)) return;
         flushDeltasNow();
         const flushed: HistoryEntry[] = [];
         const allThinking = [...turnThinkingChunks];
@@ -498,67 +510,104 @@ export function useAgentController(opts: UseAgentControllerOptions) {
         }
         appendSessionEntries(targetSessionId, ...flushed);
       } catch (err) {
-        flushDeltasNow();
-        const flushed: HistoryEntry[] = [];
-        for (const tool of turnTools) {
-          flushed.push({
-            id: makeEntryId('tool'),
-            kind: 'tool',
-            tool: {
-              ...tool,
-              status: tool.status === 'running' ? 'error' : tool.status,
-              errorCode: tool.status === 'running' ? 'ABORTED' : tool.errorCode,
-            },
-          });
-        }
-        const message = err instanceof Error ? err.message : String(err);
-        if (controller.signal.aborted || /abort/i.test(message)) {
+        if (turnGate.acceptsEvent(targetSessionId, requestId)) {
+          flushDeltasNow();
+          const flushed: HistoryEntry[] = [];
+          for (const tool of turnTools) {
+            flushed.push({
+              id: makeEntryId('tool'),
+              kind: 'tool',
+              tool: {
+                ...tool,
+                status: tool.status === 'running' ? 'error' : tool.status,
+                errorCode: tool.status === 'running' ? 'ABORTED' : tool.errorCode,
+              },
+            });
+          }
+          const message = err instanceof Error ? err.message : String(err);
+          if (controller.signal.aborted || /abort/i.test(message)) {
+            wasAborted = true;
+            flushed.push({
+              id: makeEntryId('abort'),
+              kind: 'notice',
+              tone: 'warning',
+              text: '已中断本轮回复。',
+            });
+          } else {
+            flushed.push({
+              id: makeEntryId('err'),
+              kind: 'notice',
+              tone: 'error',
+              text: formatFriendlyError(message),
+            });
+          }
+          appendSessionEntries(targetSessionId, ...flushed);
+        } else if (controller.signal.aborted || /abort/i.test(err instanceof Error ? err.message : String(err))) {
           wasAborted = true;
-          flushed.push({
-            id: makeEntryId('abort'),
-            kind: 'notice',
-            tone: 'warning',
-            text: '已中断本轮回复。',
-          });
-        } else {
-          flushed.push({
-            id: makeEntryId('err'),
-            kind: 'notice',
-            tone: 'error',
-            text: formatFriendlyError(message),
-          });
         }
-        appendSessionEntries(targetSessionId, ...flushed);
       } finally {
         if (flushTimer) {
           clearTimeout(flushTimer);
           flushTimer = null;
         }
-        if (abortControllersRef.current.get(targetSessionId) === controller) {
-          abortControllersRef.current.delete(targetSessionId);
-        }
-        const isViewing = activeSessionRef.current === targetSessionId;
-        updateLiveState(targetSessionId, (prev) => ({
-          ...prev,
-          isBusy: false,
-          thinkingText: '',
-          tools: [],
-          contentText: '',
-          unread: !isViewing,
-        }));
-        await refreshInspectionData(activeBundle, targetSessionId);
-
-        if (!wasAborted && bundleRef.current === activeBundle) {
-          const pending = queuedBySessionRef.current[targetSessionId] ?? [];
-          if (pending.length > 0) {
-            const [nextPrompt, ...rest] = pending;
-            setSessionQueue(targetSessionId, rest);
-            if (nextPrompt) void runUserPrompt(nextPrompt, targetSessionId);
+        const abortedNow = wasAborted || controller.signal.aborted;
+        const finish = turnGate.finish(targetSessionId, requestId, abortedNow);
+        if (finish.owned) {
+          syncQueue(targetSessionId);
+          const isViewing = activeSessionRef.current === targetSessionId;
+          if (finish.next) {
+            const next = finish.next;
+            updateLiveState(targetSessionId, (prev) => ({
+              ...prev,
+              isBusy: true,
+              turnStartMs: Date.now(),
+              step: 1,
+              maxSteps: activeBundle.agent.getMaxStepsPerTurn(),
+              stage: 'input',
+              thinkingText: '',
+              tools: [],
+              contentText: '',
+              unread: isViewing ? false : prev.unread,
+            }));
+            await refreshInspectionData(activeBundle, targetSessionId);
+            if (bundleRef.current === activeBundle) {
+              void runOneTurn(
+                { kind: 'started', requestId: next.requestId, controller: next.controller, prompt: next.prompt },
+                targetSessionId,
+                activeBundle,
+              );
+            } else {
+              turnGate.finish(targetSessionId, next.requestId, true);
+            }
+          } else {
+            updateLiveState(targetSessionId, (prev) => ({
+              ...prev,
+              isBusy: false,
+              thinkingText: '',
+              tools: [],
+              contentText: '',
+              unread: !isViewing,
+            }));
+            await refreshInspectionData(activeBundle, targetSessionId);
           }
         }
       }
     },
-    [appendSessionEntries, config.userId, refreshInspectionData, setSessionQueue, updateLiveState],
+    [appendSessionEntries, config.userId, refreshInspectionData, syncQueue, updateLiveState],
+  );
+
+  const runUserPrompt = useCallback(
+    async (rawInput: string, targetSessionId = activeSessionRef.current) => {
+      const prompt = rawInput.trim();
+      const activeBundle = bundleRef.current;
+      if (!prompt || !activeBundle) return;
+      const admission = turnGateRef.current.submit(targetSessionId, prompt);
+      syncQueue(targetSessionId);
+      // 忙时只入队，不并发发起第二个请求（单在飞 + FIFO 队列由 TurnGate 保证）。
+      if (admission.kind !== 'started') return;
+      await runTurn(admission, targetSessionId, activeBundle);
+    },
+    [runTurn, syncQueue],
   );
 
   const compactCurrentSession = useCallback(async () => {
@@ -613,7 +662,9 @@ export function useAgentController(opts: UseAgentControllerOptions) {
 
   const openSessionHub = useCallback(() => {
     if (!bundle) return;
+    const ticket = hubGateRef.current.issue();
     void bundle.agent.listSessions(config.userId).then((list) => {
+      if (!hubGateRef.current.isCurrent(ticket)) return;
       setSessionsList(list);
       clearView();
       setOverlay('sessions');
@@ -826,19 +877,15 @@ export function useAgentController(opts: UseAgentControllerOptions) {
           }
           return next;
         });
-        if (queuedBySessionRef.current[oldId]) {
-          const migrated = queuedBySessionRef.current[oldId]!;
-          const nextRef = { ...queuedBySessionRef.current };
-          delete nextRef[oldId];
-          nextRef[newId] = migrated;
-          queuedBySessionRef.current = nextRef;
-          setQueuedBySession(nextRef);
-        }
-        const ctrl = abortControllersRef.current.get(oldId);
-        if (ctrl) {
-          abortControllersRef.current.delete(oldId);
-          abortControllersRef.current.set(newId, ctrl);
-        }
+        turnGateRef.current.rename(oldId, newId);
+        setQueuedBySession((prev) => {
+          const next = { ...prev };
+          if (next[oldId]) {
+            next[newId] = next[oldId]!;
+            delete next[oldId];
+          }
+          return next;
+        });
         if (hydratedSessionsRef.current.has(oldId)) {
           hydratedSessionsRef.current.delete(oldId);
           hydratedSessionsRef.current.add(newId);
@@ -868,13 +915,12 @@ export function useAgentController(opts: UseAgentControllerOptions) {
       try {
         await bundle.agent.deleteSession(config.userId, targetId);
         hydratedSessionsRef.current.delete(targetId);
-        abortControllersRef.current.delete(targetId);
-        if (queuedBySessionRef.current[targetId]) {
-          const nextRef = { ...queuedBySessionRef.current };
-          delete nextRef[targetId];
-          queuedBySessionRef.current = nextRef;
-          setQueuedBySession(nextRef);
-        }
+        turnGateRef.current.delete(targetId);
+        setQueuedBySession((prev) => {
+          const next = { ...prev };
+          delete next[targetId];
+          return next;
+        });
         setRecalledBySession((prev) => {
           const next = { ...prev };
           delete next[targetId];
@@ -937,15 +983,9 @@ export function useAgentController(opts: UseAgentControllerOptions) {
 
   const queueOrRunPrompt = useCallback(
     (trimmed: string) => {
-      const targetSid = activeSessionRef.current;
-      if (abortControllersRef.current.has(targetSid)) {
-        const currentQueue = queuedBySessionRef.current[targetSid] ?? [];
-        setSessionQueue(targetSid, [...currentQueue, trimmed]);
-      } else {
-        void runUserPrompt(trimmed, targetSid);
-      }
+      void runUserPrompt(trimmed, activeSessionRef.current);
     },
-    [runUserPrompt, setSessionQueue],
+    [runUserPrompt],
   );
 
   return {

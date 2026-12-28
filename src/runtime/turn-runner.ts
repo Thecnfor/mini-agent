@@ -208,7 +208,7 @@ export async function executeAgentTurn(
         strategy: 'mask_checkpoint',
         tokensBefore: cp.tokensBefore,
         tokensAfter: cp.tokensAfter,
-        compactedMessages: cp.maskCheckpoint.maskedMessageIds.length,
+        compactedMessages: cp.maskedMessageIds.length,
       });
     }
 
@@ -646,7 +646,7 @@ export async function executeAgentTurn(
       type: 'turn_end',
       traceId: req.traceId,
       turnId: req.turnId,
-      status: 'aborted',
+      status,
       steps,
       totalDurationMs,
       finalAnswer: '',

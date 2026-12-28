@@ -155,12 +155,13 @@ export class InMemoryMemoryStore implements MemoryStore {
       .sort((a, b) => b.score - a.score)
       .slice(0, 3);
 
+    // 覆盖率打分，不加下限：门限（0.45）必须能把弱相关命中过滤掉。
     return scored.map(({ entry, score }) => ({
       id: entry.id,
       content: entry.content,
       source: entry.source,
       timestamp: entry.timestamp,
-      score: Math.min(1, Number(Math.max(0.5, score).toFixed(2))),
+      score: Math.min(1, Number(score.toFixed(2))),
     }));
   }
 }

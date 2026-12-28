@@ -90,14 +90,10 @@ export function createMemoryTool(store: MemoryStore): ToolDefinition<typeof memo
       if (input.action === 'search' || input.action === 'list') {
         return { sideEffect: 'read', idempotency: 'natural' };
       }
-      if (input.action === 'save') {
-        const normalized = (input.content ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
-        return {
-          sideEffect: 'write',
-          idempotency: 'keyed',
-          semanticKey: `save:${normalized}`,
-        };
-      }
+      // save / remove 一律 natural：
+      // - `remember` 自身按 (user_id, content_norm) 去重，天然幂等；
+      // - 若把 save 标成 keyed，save → remove → save 会被幂等缓存重放旧结果而不再落库
+      //   （按键作用域不含 turn 且 TTL 10 分钟），remove 也不会释放该键。
       return { sideEffect: 'write', idempotency: 'natural' };
     },
     async execute(input, ctx) {

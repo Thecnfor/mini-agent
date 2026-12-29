@@ -1,0 +1,11 @@
+name: tmp transport probe
+on:
+  push:
+    paths: ['.github/workflows/_tmp_transport_probe.yml']
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo probe

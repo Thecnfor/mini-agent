@@ -1,4 +1,4 @@
-name: Formal Verify (Apalache)
+name: Formal Verify (Apalache + TLC)
 
 on:
   schedule:
@@ -12,7 +12,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -25,16 +25,18 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - run: pnpm install --frozen-lockfile
       - run: pnpm formal:registry
       - run: pnpm formal:typecheck
-      - name: Run Apalache bounded verification (quint verify)
+      - name: Run Apalache safety + TLC liveness + mutation checks (quint verify)
         run: pnpm formal:verify
       - name: Upload counterexample traces
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: formal-counterexamples
-          path: .formal-out/*.itf.json
+          path: |
+            .formal-out/*.itf.json
+            .formal-out/mutants/*.log
           if-no-files-found: ignore

@@ -5,6 +5,7 @@ import {
   resolveModelContextWindowSync,
   type ResolvedContextWindow,
 } from '../../context/model-limits.js';
+import { addCacheUsage, cacheHitPctOfUsage } from '../../llm/cache-metrics.js';
 import type { LLMUsage } from '../../llm/provider.js';
 import type { ContextInspection, ToolDescriptor } from '../../runtime/agent.js';
 import type { SessionSummaryInfo } from '../../session/types.js';
@@ -385,6 +386,15 @@ export function useAgentController(opts: UseAgentControllerOptions) {
               contentText: '',
             }));
             break;
+          case 'llm_response': {
+            const pct = cacheHitPctOfUsage(event.usage);
+            updateLiveState(targetSessionId, (prev) => ({
+              ...prev,
+              cacheTotals: addCacheUsage(prev.cacheTotals, event.usage),
+              ...(pct !== undefined ? { lastCacheHitPct: pct } : {}),
+            }));
+            break;
+          }
           case 'thinking_delta':
             stepThinking += event.delta;
             scheduleDeltaFlush();

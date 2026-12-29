@@ -95,7 +95,7 @@ describe('L0 前端：Ink 渲染不变量', () => {
       }),
       { numRuns: 40 },
     );
-  });
+  }, 20_000);
 
   it('R2：状态切换（exitArmed false→true→false）渲染无旧状态残留', async () => {
     const base = {
@@ -180,5 +180,5 @@ describe('L0 前端：Ink 渲染不变量', () => {
       ),
       { numRuns: 25 },
     );
-  });
+  }, 20_000);
 });

@@ -216,6 +216,13 @@ export const readDocsInputSchema = z
         message: 'endLine must be greater than or equal to startLine.',
       });
     }
+  })
+  .meta({
+    examples: [
+      { action: 'list' },
+      { action: 'read', path: 'README.md', startLine: 1, endLine: 60 },
+      { action: 'search', query: 'idempotency' },
+    ],
   });
 
 export function createReadDocsTool(config: ReadDocsToolConfig): ToolDefinition<typeof readDocsInputSchema> {
@@ -232,7 +239,6 @@ export function createReadDocsTool(config: ReadDocsToolConfig): ToolDefinition<t
     idempotent: true,
     untrustedOutput: true,
     timeoutMs: 3_000,
-    maxOutputChars: 3_200,
     maxAutoRetries: 0,
     async execute(input) {
       const { rootReal, allowedReal } = await resolveCanonicalRoots(config.workspaceRoot, allowedPaths);

@@ -119,7 +119,6 @@ export const calculatorTool: ToolDefinition<typeof calculatorInputSchema> = {
   idempotency: 'natural',
   idempotent: true,
   timeoutMs: 1_000,
-  maxOutputChars: 500,
   maxAutoRetries: 0,
   async execute(input) {
     let parsed: MathNode;

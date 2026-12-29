@@ -56,36 +56,42 @@ export const memoryInputSchema = z
       ctx.addIssue({
         code: 'custom',
         path: ['query'],
-        message: 'Required when action is "search".',
+        message: 'action="search" requires "query".',
       });
     }
     if (val.action === 'save' && !val.content) {
       ctx.addIssue({
         code: 'custom',
         path: ['content'],
-        message: 'Required when action is "save".',
+        message: 'action="save" requires "content".',
       });
     }
     if (val.action === 'remove' && !val.id) {
       ctx.addIssue({
         code: 'custom',
         path: ['id'],
-        message: 'Required when action is "remove".',
+        message: 'action="remove" requires "id" from action="list" or "search".',
       });
     }
+  })
+  .meta({
+    examples: [
+      { action: 'search', query: '回复风格偏好' },
+      { action: 'save', content: '偏好简洁的中文回答', source: 'preference' },
+      { action: 'list' },
+    ],
   });
 
 export function createMemoryTool(store: MemoryStore): ToolDefinition<typeof memoryInputSchema> {
   return {
     name: 'memory',
     description:
-      'Manages durable cross-session user memory (preferences and long-term facts). Use action="search" on demand instead of assuming prior facts, action="save" for explicit preferences/facts (never store secrets or API keys), action="list" to inspect stored items, or action="remove" by ID.',
+      'Manage durable cross-session user memory (preferences and long-term facts). Use action="search" on demand instead of assuming prior facts, action="save" for explicit preferences/facts (never store secrets or API keys), action="list" to inspect stored items and obtain IDs, or action="remove" with an exact ID returned by list/search. Do not invent memory IDs.',
     inputSchema: memoryInputSchema,
     sideEffect: 'write',
     idempotency: 'natural',
     idempotent: true,
     timeoutMs: 2_000,
-    maxOutputChars: 1_800,
     classifyCall(input) {
       if (input.action === 'search' || input.action === 'list') {
         return { sideEffect: 'read', idempotency: 'natural' };

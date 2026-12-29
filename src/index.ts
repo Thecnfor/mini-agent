@@ -40,6 +40,14 @@ export type {
 export { parseAssistantOutput, ThinkTagStreamSplitter, type ParsedAssistantOutput } from './llm/parser.js';
 export { OpenAICompatibleProvider, type OpenAIProviderConfig } from './llm/openai-provider.js';
 export {
+  addCacheUsage,
+  cacheHitPct,
+  cacheHitPctOfUsage,
+  cacheMissTokens,
+  EMPTY_CACHE_USAGE_TOTALS,
+  type CacheUsageTotals,
+} from './llm/cache-metrics.js';
+export {
   getSearchBackendLabel,
   isDeepSeekConfig,
   isReasoningModel,
@@ -62,6 +70,11 @@ export {
   type InMemoryIdempotencyStoreOptions,
 } from './tools/idempotency.js';
 export { ToolRegistry } from './tools/registry.js';
+export { ToolArtifactStore, isToolArtifactId, type StoredToolArtifact, type ToolArtifactStoreOptions } from './tools/artifact-store.js';
+export { readToolOutputTool, readToolOutputInputSchema } from './tools/read-tool-output.js';
+export { createCodeModeTool, codeModeInputSchema, type CodeModeToolOptions } from './tools/code-mode.js';
+export { computeToolOutputBudget, fitToolOutput, type ToolOutputBudget } from './tools/output-policy.js';
+export { getToolResultMeta, type ToolResultMeta, type ToolResultMetrics } from './tools/protocol.js';
 export { ToolExecutor, type ExecutedToolCall, type ToolExecutorOptions } from './tools/executor.js';
 export type {
   SessionTodoAccess,

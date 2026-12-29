@@ -43,7 +43,21 @@ export type AgentEvent =
       step: number;
       messageCount: number;
       estimatedPromptTokens: number;
+      staticPrefixHash?: string;
       prefixHash?: string;
+    }
+  | {
+      type: 'llm_response';
+      traceId: string;
+      turnId: string;
+      step: number;
+      model: string;
+      latencyMs: number;
+      finishReason: string;
+      staticPrefixHash?: string;
+      prefixHash?: string;
+      toolCallCount: number;
+      usage?: LLMUsage;
     }
   | {
       type: 'thinking_delta';
@@ -85,6 +99,11 @@ export type AgentEvent =
       ok: boolean;
       durationMs: number;
       truncated: boolean;
+      rawTokens?: number;
+      emittedTokens?: number;
+      savedTokens?: number;
+      truncatedBy?: 'bytes' | 'lines' | 'tokens';
+      artifactId?: string;
       replayed?: boolean;
       errorCode?: string;
       preview: string;

@@ -1,3 +1,4 @@
+import type { CacheUsageTotals } from '../llm/cache-metrics.js';
 import type { LLMUsage } from '../llm/provider.js';
 import type { StoredMessage } from '../types/messages.js';
 
@@ -29,6 +30,9 @@ export interface SessionLiveState {
   tools: ToolRecord[];
   contentText: string;
   unread: boolean;
+  /** 当前会话累计的 LLM 调用与缓存统计（覆盖工具循环中间步）。 */
+  cacheTotals?: CacheUsageTotals;
+  /** 最近一次 LLM 调用的单步缓存命中率，保留用于兼容展示。 */
   lastCacheHitPct?: number;
 }
 

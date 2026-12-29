@@ -2,6 +2,7 @@ import { Badge, ProgressBar, StatusMessage, TextInput } from '@inkjs/ui';
 import { Box, Text, useInput } from 'ink';
 import { useState } from 'react';
 import type { MemorySnippet, MemorySource, StoredMemoryEntry } from '../../context/memory.js';
+import { cacheHitPct as calcCacheHitPct, cacheMissTokens, type CacheUsageTotals } from '../../llm/cache-metrics.js';
 import type { ContextInspection, ToolDescriptor } from '../../runtime/agent.js';
 import type { TraceSpan } from '../../trace/types.js';
 import {
@@ -44,6 +45,7 @@ export interface InspectorDeckProps {
   contextWindowSourceLabel?: string;
   inspection: ContextInspection | null;
   cacheHitPct?: number;
+  cacheTotals?: CacheUsageTotals;
   tools: readonly ToolDescriptor[];
   spans: readonly TraceSpan[];
   lastRecalledMemories: readonly MemorySnippet[];
@@ -140,6 +142,7 @@ export function InspectorDeck({
   contextWindowSourceLabel,
   inspection,
   cacheHitPct,
+  cacheTotals,
   tools,
   spans,
   lastRecalledMemories,
@@ -326,7 +329,7 @@ export function InspectorDeck({
                       高水位 {Math.round(inspection.highWaterMarkRatio * 100)}%（触发阈值）
                     </Text>
                     <Text color={THEME.textDim}>
-                      提示词 v{inspection.promptVersion} · #{inspection.prefixHash.slice(0, 8)}
+                      提示词 v{inspection.promptVersion} · 基前缀 #{inspection.staticPrefixHash.slice(0, 8)} · 轮次前缀 #{inspection.prefixHash.slice(0, 8)}
                     </Text>
                     {inspection.budgetConstrained ? (
                       <Badge color="yellow">预算偏紧</Badge>
@@ -335,6 +338,18 @@ export function InspectorDeck({
                       <Badge color="cyan">缓存 {cacheHitPct}%</Badge>
                     ) : null}
                   </Box>
+                  {cacheTotals && cacheTotals.calls > 0 ? (
+                    <Box gap={2} marginBottom={1}>
+                      <Text color={THEME.sky}>
+                        累计缓存 {calcCacheHitPct(cacheTotals) ?? 0}%
+                      </Text>
+                      <Text color={THEME.textDim}>
+                        命中 {formatTokens(cacheTotals.cachedTokens)} / {formatTokens(cacheTotals.promptTokens)} tok
+                        · 未命中 {formatTokens(cacheMissTokens(cacheTotals))} tok
+                        · {cacheTotals.calls} 次 LLM 调用
+                      </Text>
+                    </Box>
+                  ) : null}
 
                   {layers.map((layer) => {
                     const sharePct = Math.min(100, Math.round((layer.tokens / budget) * 100));

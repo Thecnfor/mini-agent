@@ -1,18 +1,29 @@
 import { createHash } from 'node:crypto';
 import pRetry from 'p-retry';
 import pTimeout, { TimeoutError } from 'p-timeout';
+import { encode } from 'gpt-tokenizer';
+import { countLines, utf8ByteLength } from 'truncate-budget';
 import { wrapUntrustedToolOutput } from '../prompts/catalog.js';
 import { AgentError } from '../types/errors.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { ToolCallRequest, ToolResultEnvelope } from '../types/messages.js';
 import {
   DEFAULT_IDEMPOTENCY_TTL_MS,
   DEFAULT_TOOL_MAX_AUTO_RETRIES,
-  DEFAULT_TOOL_MAX_OUTPUT_CHARS,
   DEFAULT_TOOL_TIMEOUT_MS,
 } from './constants.js';
+import type { ToolArtifactStore, StoredToolArtifact } from './artifact-store.js';
 import { isToolError } from './errors.js';
 import { InMemoryIdempotencyStore, type IdempotencyStore } from './idempotency.js';
 import type { ToolRegistry } from './registry.js';
+import { computeToolOutputBudget, fitToolOutput, type ToolOutputBudget } from './output-policy.js';
+import {
+  textContent,
+  toStructuredContent,
+  withToolMeta,
+  type ToolResultMeta,
+  type ToolResultMetrics,
+} from './protocol.js';
 import type {
   ToolCallClassification,
   ToolContext,
@@ -28,12 +39,28 @@ export interface ExecutedToolCall {
   idempotency: ToolIdempotency;
   retries: number;
   replayed?: boolean;
+  metrics?: ToolResultMetrics;
 }
 
 export interface ToolExecutorOptions {
   idempotencyStore?: IdempotencyStore;
   idempotencyTtlMs?: number;
   retryBaseDelayMs?: number;
+  contextBudgetTokens?: number;
+  getContextBudgetTokens?: () => number;
+  artifactStore?: ToolArtifactStore;
+}
+
+function emptyMeta(): ToolResultMeta {
+  return {
+    truncated: false,
+    originalBytes: 0,
+    keptBytes: 0,
+    originalLines: 0,
+    keptLines: 0,
+    omittedBytes: 0,
+    omittedLines: 0,
+  };
 }
 
 function formatErrorEnvelope(
@@ -44,86 +71,35 @@ function formatErrorEnvelope(
   replayed?: boolean,
 ): ToolResultEnvelope {
   const payload = {
-    ok: false,
     errorCode,
     message,
     retryable,
     ...(hint ? { hint } : {}),
   };
+  const text = `ERROR[${errorCode}] ${message}${retryable ? ' | retryable' : ''}${hint ? ` | hint: ${hint}` : ''}`;
+  const meta: ToolResultMeta = {
+    ...emptyMeta(),
+    originalBytes: utf8ByteLength(text),
+    keptBytes: utf8ByteLength(text),
+    originalLines: countLines(text),
+    keptLines: countLines(text),
+    ...(replayed ? { replayed: true } : {}),
+  };
+  const result: CallToolResult = {
+    content: textContent(text),
+    structuredContent: payload,
+    isError: true,
+  };
   return {
+    ...withToolMeta(result, meta),
     ok: false,
+    text,
+    data: payload,
     errorCode,
     message,
     retryable,
     ...(hint ? { hint } : {}),
     ...(replayed ? { replayed: true } : {}),
-    text: JSON.stringify(payload),
-  };
-}
-
-/**
- * 头+尾智能截断：保留约 75% 头部与 20% 尾部，
- * 让标题与末尾摘要/快照得以保留，同时控制上下文体积。
- */
-function truncationMarker(omitted: number, originalChars: number): string {
-  return `\n...[truncated ${omitted} chars of ${originalChars}; narrow your query or line range if more detail is needed]...\n`;
-}
-
-function compactTruncationMarker(omitted: number, originalChars: number): string {
-  return `\n...[truncated ${omitted} of ${originalChars} chars]...\n`;
-}
-
-/**
- * 头尾保留式截断。保证：最终文本长度 <= maxChars（提示串本身也计入预算）。
- * 之前 head 取 max(80, 0.75m)、tail 取 max(40, 0.2m) 再加提示串，
- * 当 maxChars 小于约 400 时结果会反过来超过上限。
- * 预算不足以放下详细提示串时（例如 maxChars=50 的小阈值或不可信包裹占掉一半预算），
- * 改用紧凑提示串，尽量保住头尾两段。
- */
-function truncateText(text: string, maxChars: number): { text: string; truncated: boolean; originalChars: number } {
-  const originalChars = text.length;
-  if (originalChars <= maxChars) {
-    return { text, truncated: false, originalChars };
-  }
-  if (maxChars <= 0) {
-    return { text: '', truncated: true, originalChars };
-  }
-
-  let makeMarker = maxChars >= 260 ? truncationMarker : compactTruncationMarker;
-  let marker = makeMarker(originalChars, originalChars);
-  if (marker.length >= maxChars && makeMarker === truncationMarker) {
-    makeMarker = compactTruncationMarker;
-    marker = makeMarker(originalChars, originalChars);
-  }
-  if (marker.length >= maxChars) {
-    // 预算连紧凑提示串都放不下：退化为纯硬截断。
-    return { text: text.slice(0, maxChars), truncated: true, originalChars };
-  }
-
-  // 省略数 = originalChars - (head + tail) = originalChars - (maxChars - marker.length)，只依赖 marker 长度。
-  for (let i = 0; i < 4; i++) {
-    const omitted = Math.max(0, originalChars - (maxChars - marker.length));
-    const next = makeMarker(omitted, originalChars);
-    if (next.length === marker.length) {
-      marker = next;
-      break;
-    }
-    marker = next;
-  }
-  if (marker.length > maxChars) {
-    return { text: text.slice(0, maxChars), truncated: true, originalChars };
-  }
-
-  const available = maxChars - marker.length;
-  const headChars = Math.ceil(available * 0.75);
-  const tailChars = available - headChars;
-  const head = text.slice(0, headChars);
-  const tail = tailChars > 0 ? text.slice(originalChars - tailChars) : '';
-  const composed = `${head}${marker}${tail}`;
-  return {
-    text: composed.length <= maxChars ? composed : composed.slice(0, maxChars),
-    truncated: true,
-    originalChars,
   };
 }
 
@@ -179,6 +155,9 @@ export class ToolExecutor {
   private readonly idempotencyStore: IdempotencyStore;
   private readonly idempotencyTtlMs: number;
   private readonly retryBaseDelayMs: number;
+  private readonly contextBudgetTokens: number;
+  private readonly getContextBudgetTokensFn?: () => number;
+  private readonly artifactStore?: ToolArtifactStore;
 
   constructor(
     private readonly registry: ToolRegistry,
@@ -187,6 +166,9 @@ export class ToolExecutor {
     this.idempotencyStore = options.idempotencyStore ?? new InMemoryIdempotencyStore();
     this.idempotencyTtlMs = options.idempotencyTtlMs ?? DEFAULT_IDEMPOTENCY_TTL_MS;
     this.retryBaseDelayMs = options.retryBaseDelayMs ?? 150;
+    this.contextBudgetTokens = options.contextBudgetTokens ?? 256_000;
+    this.getContextBudgetTokensFn = options.getContextBudgetTokens;
+    this.artifactStore = options.artifactStore;
   }
 
   /**
@@ -209,7 +191,7 @@ export class ToolExecutor {
       pendingReads = [];
       await Promise.all(
         chunk.map(async (item) => {
-          results[item.index] = await this.invokePrepared(item, ctx);
+          results[item.index] = await this.invokePrepared(item, ctx, toolCalls.length);
         }),
       );
     };
@@ -224,7 +206,7 @@ export class ToolExecutor {
         pendingReads.push(item);
       } else {
         await flushReads();
-        results[item.index] = await this.invokePrepared(item, ctx);
+        results[item.index] = await this.invokePrepared(item, ctx, toolCalls.length);
       }
     }
 
@@ -297,7 +279,7 @@ export class ToolExecutor {
             'INVALID_ARGUMENTS',
             `Argument validation failed for "${tool.name}".`,
             true,
-            issues,
+            `Fix these fields and retry: ${issues}`,
           ),
         },
       };
@@ -316,37 +298,124 @@ export class ToolExecutor {
     };
   }
 
-  private formatSuccessOutput(
+  private getContextBudgetTokens(): number {
+    return this.getContextBudgetTokensFn?.() ?? this.contextBudgetTokens;
+  }
+
+  private async formatSuccessOutput(
     tool: ToolDefinition,
     output: ToolExecutionOutput,
-    maxOutputChars: number,
+    batchSize: number,
     replayed = false,
-  ): ToolResultEnvelope {
-    // 不可信包裹的标签开销也落在 maxOutputChars 预算之内。
+  ): Promise<{ envelope: ToolResultEnvelope; metrics: ToolResultMetrics }> {
+    const rawText = output.text;
     const wrapperOverhead = tool.untrustedOutput ? wrapUntrustedToolOutput(tool.name, '').length : 0;
-    const textBudget = Math.max(1, maxOutputChars - wrapperOverhead);
-    const truncated = truncateText(output.text, textBudget);
+    const budget = computeToolOutputBudget({
+      contextBudgetTokens: this.getContextBudgetTokens(),
+      ...(tool.maxOutputChars !== undefined ? { explicitMaxChars: tool.maxOutputChars } : {}),
+      batchSize,
+    });
+    // 不可信包裹的标签开销也落在输出预算之内（ASCII 字节数 === 字符数）。
+    const textBudget: ToolOutputBudget = {
+      ...budget,
+      maxBytes: Math.max(1, budget.maxBytes - wrapperOverhead),
+    };
+
+    const rawTokens = encode(rawText).length;
+    const rawBytes = utf8ByteLength(rawText);
+    const rawLines = countLines(rawText);
+    const wouldTruncate =
+      rawBytes > textBudget.maxBytes ||
+      (Number.isFinite(textBudget.maxLines) && rawLines > textBudget.maxLines);
+
+    let artifact: StoredToolArtifact | undefined;
+    if (wouldTruncate && this.artifactStore) {
+      try {
+        artifact = await this.artifactStore.store(rawText);
+      } catch {
+        // Spill failure degrades to bounded inline output; never fail the tool call.
+        artifact = undefined;
+      }
+    }
+
+    const marker = (info: { omittedBytes: number; omittedLines: number; originalBytes: number; originalLines: number }): string => {
+      const base = `\n...[truncated ${info.omittedBytes} bytes / ${info.omittedLines} lines of ${info.originalBytes} bytes / ${info.originalLines} lines`;
+      return artifact
+        ? `${base}; full output: ${artifact.uri} (id="${artifact.id}")]...\n`
+        : `${base}; narrow your query or line range if more detail is needed]...\n`;
+    };
+    const compactMarker = artifact
+      ? ` …[truncated; full output: ${artifact.uri}]… `
+      : ' …[truncated]… ';
+
+    const fit = fitToolOutput(rawText, textBudget, marker, compactMarker);
+    const truncated = fit.truncResult.truncated;
     const finalText = tool.untrustedOutput
-      ? wrapUntrustedToolOutput(tool.name, truncated.text)
-      : truncated.text;
-    return {
-      ok: true,
-      data: output.data,
-      text: finalText,
-      ...(truncated.truncated ? { truncated: true, originalChars: truncated.originalChars } : {}),
+      ? wrapUntrustedToolOutput(tool.name, fit.text)
+      : fit.text;
+
+    const meta: ToolResultMeta = {
+      truncated,
+      ...(fit.truncatedBy ? { truncatedBy: fit.truncatedBy } : {}),
+      originalBytes: fit.truncResult.originalBytes,
+      keptBytes: fit.truncResult.keptBytes + (tool.untrustedOutput ? wrapperOverhead : 0),
+      originalLines: fit.truncResult.originalLines,
+      keptLines: fit.truncResult.keptLines,
+      omittedBytes: fit.truncResult.omittedBytes,
+      omittedLines: fit.truncResult.omittedLines,
+      originalChars: rawText.length,
+      ...(artifact
+        ? {
+            artifact: {
+              id: artifact.id,
+              uri: artifact.uri,
+              bytes: artifact.bytes,
+              lines: artifact.lines,
+              ...(artifact.elidedBytes ? { elidedBytes: artifact.elidedBytes } : {}),
+            },
+          }
+        : {}),
       ...(replayed ? { replayed: true } : {}),
+    };
+
+    const structuredContent = toStructuredContent(output.data);
+    const result: CallToolResult = {
+      content: textContent(finalText),
+      ...(structuredContent ? { structuredContent } : {}),
+      isError: false,
+    };
+    const envelope: ToolResultEnvelope = {
+      ...withToolMeta(result, meta),
+      ok: true,
+      text: finalText,
+      data: output.data,
+      ...(truncated ? { truncated: true, originalChars: rawText.length } : {}),
+      ...(replayed ? { replayed: true } : {}),
+    };
+    const emittedTokens = encode(finalText).length;
+    return {
+      envelope,
+      metrics: {
+        rawTokens,
+        emittedTokens,
+        savedTokens: Math.max(0, rawTokens - emittedTokens),
+        rawBytes,
+        keptBytes: fit.truncResult.keptBytes,
+        ...(fit.truncatedBy ? { truncatedBy: fit.truncatedBy } : {}),
+        ...(artifact ? { artifactId: artifact.id } : {}),
+      },
     };
   }
 
   private async invokePrepared(
     item: PreparedCall,
     ctx: Omit<ToolContext, 'toolCallId' | 'idempotencyKey'>,
+    batchSize: number,
   ): Promise<ExecutedToolCall> {
     const start = Date.now();
     const tool = item.tool!;
     const { toolCall, classification } = item;
     const timeoutMs = tool.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
-    const maxOutputChars = tool.maxOutputChars ?? DEFAULT_TOOL_MAX_OUTPUT_CHARS;
     const maxRetries =
       classification.idempotency === 'non_idempotent'
         ? 0
@@ -357,6 +426,24 @@ export class ToolExecutor {
       ...ctx,
       toolCallId: toolCall.id,
       idempotencyKey,
+      ...(!ctx.artifactStore && this.artifactStore ? { artifactStore: this.artifactStore } : {}),
+      availableTools: this.registry.listNames().filter((name) => name !== tool.name),
+      invokeTool: async (name, args, signal) => {
+        if (this.registry.get(name) === undefined) {
+          return formatErrorEnvelope('UNKNOWN_TOOL', `Tool "${name}" is not registered.`, true);
+        }
+        const childCall: ToolCallRequest = {
+          id: `${toolCall.id}:nested_${Math.random().toString(36).slice(2, 8)}`,
+          name,
+          rawArguments: JSON.stringify(args ?? {}),
+          parsedArguments: args ?? {},
+        };
+        const nested = await this.executeBatch([childCall], {
+          ...ctx,
+          signal: signal ?? callCtx.signal,
+        });
+        return nested[0]!.envelope;
+      },
     };
 
     // keyed 幂等守卫：回放已完成输出，或阻止并发的重复执行。
@@ -370,7 +457,7 @@ export class ToolExecutor {
           idempotency: classification.idempotency,
           retries: 0,
           replayed: true,
-          envelope: this.formatSuccessOutput(tool, claim.record.output, maxOutputChars, true),
+          ...(await this.formatSuccessOutput(tool, claim.record.output, batchSize, true)),
         };
       }
       if (claim.state === 'in_progress') {
@@ -432,7 +519,7 @@ export class ToolExecutor {
         durationMs: Date.now() - start,
         idempotency: classification.idempotency,
         retries,
-        envelope: this.formatSuccessOutput(tool, output, maxOutputChars),
+        ...(await this.formatSuccessOutput(tool, output, batchSize)),
       };
     } catch (err) {
       if (ctx.signal.aborted || (err instanceof AgentError && err.code === 'ABORTED')) {

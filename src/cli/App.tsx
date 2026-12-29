@@ -14,6 +14,7 @@ import { SessionHub } from './components/SessionHub.js';
 import { SetupWizard } from './components/SetupWizard.js';
 import { SlashPalette } from './components/SlashPalette.js';
 import { StatusHud } from './components/StatusHud.js';
+import { cacheHitPct as calcCacheHitPct } from '../llm/cache-metrics.js';
 import type { CliRuntimeConfig, ConfigProfile } from './config.js';
 import { STARTER_PROMPTS } from './formatters.js';
 import {
@@ -379,6 +380,7 @@ export function App({
           contextWindowSourceLabel={controller.contextWindow.label}
           inspection={controller.inspection}
           cacheHitPct={controller.activeLive.lastCacheHitPct}
+          cacheTotals={controller.activeLive.cacheTotals}
           tools={controller.toolDescriptors}
           spans={controller.traceSpans}
           lastRecalledMemories={controller.activeRecalled}
@@ -495,7 +497,7 @@ export function App({
             backgroundUnreadCount={backgroundUnreadCount}
             estimatedTokens={controller.inspection?.totalEstimatedTokens ?? 0}
             contextBudgetTokens={controller.contextWindow.tokens}
-            cacheHitPct={controller.activeLive.lastCacheHitPct}
+            cacheHitPct={calcCacheHitPct(controller.activeLive.cacheTotals) ?? controller.activeLive.lastCacheHitPct}
             openTodoCount={openTodoCount}
             exitArmed={exitArmed}
             onOpenSessions={controller.openSessionHub}

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { ContextEngine, type ContextInspection } from '../context/engine.js';
 import type { CompactionConfig } from '../context/compactor.js';
 import {
@@ -11,10 +12,9 @@ import type { TokenEstimator } from '../context/tokenizer.js';
 import type { LLMProvider } from '../llm/provider.js';
 import { SessionLockManager, type SessionBusyPolicy, type SessionLock } from '../session/lock.js';
 import type { CompactionRecord, SessionStore, SessionSummaryInfo } from '../session/types.js';
-import {
-  DEFAULT_TOOL_MAX_OUTPUT_CHARS,
-  DEFAULT_TOOL_TIMEOUT_MS,
-} from '../tools/constants.js';
+import { DEFAULT_TOOL_TIMEOUT_MS } from '../tools/constants.js';
+import { ToolArtifactStore } from '../tools/artifact-store.js';
+import { computeToolOutputBudget } from '../tools/output-policy.js';
 import { ToolExecutor } from '../tools/executor.js';
 import type { IdempotencyStore } from '../tools/idempotency.js';
 import type { ToolRegistry } from '../tools/registry.js';
@@ -50,6 +50,8 @@ export interface AgentRuntimeConfig {
   /** 默认 `'auto'`：同轮保留 reasoning_content，跨轮剥离。 */
   retainReasoningInTurn?: boolean | 'auto';
   compaction?: Partial<CompactionConfig>;
+  dataDir?: string;
+  artifactStore?: ToolArtifactStore;
 }
 
 export interface RunTurnRequest {
@@ -101,13 +103,11 @@ export class AgentRuntime {
   private readonly traceReader?: TraceReader;
   private readonly contextEngine: ContextEngine;
   private readonly maxStepsPerTurn: number;
+  private readonly artifactStore?: ToolArtifactStore;
 
   constructor(config: AgentRuntimeConfig) {
     this.llmProvider = config.llmProvider;
     this.toolRegistry = config.toolRegistry.freeze();
-    this.toolExecutor = new ToolExecutor(this.toolRegistry, {
-      idempotencyStore: config.idempotencyStore,
-    });
     this.sessionStore = config.sessionStore;
     this.sessionLock = config.sessionLock ?? new SessionLockManager(config.busyPolicy ?? 'reject');
     this.memoryProvider = config.memoryProvider ?? new NoopMemoryProvider();
@@ -128,6 +128,16 @@ export class AgentRuntime {
       compaction: config.compaction,
       retainReasoningInTurn: retainReasoning,
     });
+    this.artifactStore =
+      config.artifactStore ??
+      (config.dataDir
+        ? new ToolArtifactStore({ rootDir: join(config.dataDir, 'tool-output') })
+        : undefined);
+    this.toolExecutor = new ToolExecutor(this.toolRegistry, {
+      idempotencyStore: config.idempotencyStore,
+      getContextBudgetTokens: () => this.contextEngine.getBudget(),
+      ...(this.artifactStore ? { artifactStore: this.artifactStore } : {}),
+    });
   }
 
   async runTurn(req: RunTurnRequest): Promise<TurnResult> {
@@ -145,6 +155,7 @@ export class AgentRuntime {
           traceSink: this.traceSink,
           contextEngine: this.contextEngine,
           maxStepsPerTurn: this.maxStepsPerTurn,
+          ...(this.artifactStore ? { artifactStore: this.artifactStore } : {}),
         },
         {
           userId: req.userId,
@@ -259,7 +270,9 @@ export class AgentRuntime {
         idempotency: def.idempotency,
         idempotent: def.idempotency !== 'non_idempotent',
         timeoutMs: def.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
-        maxOutputChars: def.maxOutputChars ?? DEFAULT_TOOL_MAX_OUTPUT_CHARS,
+        maxOutputChars:
+          def.maxOutputChars ??
+          computeToolOutputBudget({ contextBudgetTokens: this.contextEngine.getBudget() }).maxBytes,
         parameterKeys: props ? Object.keys(props) : [],
       };
     });

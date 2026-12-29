@@ -137,7 +137,7 @@ stores.close();
 
 ## 内置 ACI 工具集
 
-仓库 `src/` 不含任何 MockProvider 或硬编码密钥；配置单个 `LLM_API_KEY` 即可驱动全部 6 个内置工具：
+仓库 `src/` 不含任何 MockProvider 或硬编码密钥；配置单个 `LLM_API_KEY` 即可驱动全部 8 个内置工具：
 
 | 工具名 | 副作用 / 幂等分级 | 实现机制与安全边界 |
 | :--- | :--- | :--- |
@@ -147,6 +147,8 @@ stores.close();
 | `todo` | `read / write` · 按动作分级 | 单工具聚合 `add/list/complete/remove`，经 `superRefine` 校验参数：`list` 可并发只读，`complete/remove` 自然幂等，`add` 支持 `idempotencyKey` 去重。 |
 | `memory` | `read / write` · `natural / keyed` | 支持跨会话 `search/save/list/remove`，基于 SQLite FTS5 `bm25()` 检索；写入侧正则拦截 API Key/Token 等敏感凭据，以语义哈希键防重复写入。 |
 | `read_docs` | `read` · `natural` | 受控读取白名单文档（默认 `README.md` 与 `docs/`），支持目录列举、全文检索与行号分页；使用 `realpath` 阻断路径穿越、软链逃逸及 `.env` / `data/` 访问，输出同样包裹不可信边界。 |
+| `read_tool_output` | `read` · `natural` | 读取被截断工具输出对应的完整 artifact，支持 `offset/limit` 按行分页与 `query` 子串检索。 |
+| `run_tools` | `write` · `non_idempotent` | QuickJS 隔离 Code Mode 沙箱，以同步 `tools.<name>()` 组合调用已注册工具；保留参数校验、超时与幂等语义，只返回最终结果。 |
 
 ---
 
@@ -248,7 +250,8 @@ flowchart LR
   - `natural`（如 `calculator`、`weather`、`search`、`read_docs`、`todo.list/complete/remove`）：仅在捕获 `TOOL_TIMEOUT` 或 `UPSTREAM_TRANSIENT` 时按 `p-retry` 执行有界抖动重试（默认 1 次）。
   - `keyed`（如携带 `idempotencyKey` 的 `todo.add`、`memory.save`）：执行前经 `IdempotencyStore.claim()` 抢占持久化或内存 TTL 台账；已提交键直接回放缓存结果并标记 `replayed: true`。若写操作遭遇明确未落盘的 `UPSTREAM_TRANSIENT` 可安全重试，但若遭遇结果未知的 `TOOL_TIMEOUT` 则保留 `in_progress` 锁并返回 `AMBIGUOUS_OUTCOME (retryable: false)`，防止模型误换新键造成重复写入。
   - `non_idempotent`（如未提供幂等键的 `todo.add`）：完全禁止自动重试；超时一律返回 `AMBIGUOUS_OUTCOME (retryable: false)`，引导模型先调用只读查询核实状态，再决定是否补写。
-- **网关兼容 Schema 与防注入封装**：全部工具统一采用 `z.object(...).superRefine(...)` 定义，保证导出的顶层 JSON Schema 恒为标准 `type: 'object'`（规避部分网关对顶层 `oneOf / discriminatedUnion` 的 400 拒单），缺参在本地 `safeParse` 阶段即转为结构化 `INVALID_ARGUMENTS (retryable: true)`。标记 `untrustedOutput: true` 的外部输入（`search`、`read_docs`）由执行器统一包裹 `<untrusted_tool_output>`，CLI 渲染层再自动剥离标签以保持界面干净。
+- **网关兼容 Schema 与防注入封装**：全部工具统一采用 `z.object(...).superRefine(...)` 定义，保证导出的顶层 JSON Schema 恒为标准 `type: 'object'`（规避部分网关对顶层 `oneOf / discriminatedUnion` 的 400 拒单），多动作工具通过 `.meta({ examples })` 暴露典型调用，缺参在本地 `safeParse` 阶段即转为带修复提示的 `INVALID_ARGUMENTS (retryable: true)`。标记 `untrustedOutput: true` 的外部输入（`search`、`read_docs`、`read_tool_output`）由执行器统一包裹 `<untrusted_tool_output>`，CLI 渲染层再自动剥离标签以保持界面干净。
+- **Native ACI observation 与 TTL-aware 裁剪**：模型只看到精简的 observation 文本：错误以 `ERROR[code]` + `retryable` + `hint` 呈现，截断结果附带明确的 `[ACI next] read_tool_output(...)` 下一步，artifact 指针会随 `ToolStoredMessage` 持久化，历史输出被掩码后仍可按需回读。上下文压缩默认带 5 分钟 `cacheTtlMs` 保护：距上次模型活动仍在 TTL 内时推迟掩码/压缩以保住 KV-Cache 前缀，仅当逼近 92% 上下文硬上限或显式强制压缩时才提前执行。
 
 ---
 

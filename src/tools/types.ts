@@ -1,5 +1,6 @@
 import type { z } from 'zod';
-import type { TodoItem } from '../types/messages.js';
+import type { TodoItem, ToolResultEnvelope } from '../types/messages.js';
+import type { ToolArtifactStore } from './artifact-store.js';
 
 export type ToolSideEffect = 'read' | 'write';
 
@@ -29,8 +30,14 @@ export interface ToolContext {
   idempotencyKey: string;
   signal: AbortSignal;
   getResource?<T>(key: string): T | undefined;
+  /** 已落盘工具输出的读取存储。 */
+  artifactStore?: ToolArtifactStore;
   /** @deprecated 优先使用 getResource('todo')。 */
   todoStore?: SessionTodoAccess;
+  /** Code Mode 等嵌套工具调用入口；由 ToolExecutor 注入。 */
+  invokeTool?: (name: string, args: unknown, signal?: AbortSignal) => Promise<ToolResultEnvelope>;
+  /** Code Mode 可暴露的工具名（由 ToolExecutor 注入，排除自身）。 */
+  availableTools?: readonly string[];
 }
 
 export interface ToolExecutionOutput {

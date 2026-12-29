@@ -8,19 +8,16 @@ permissions:
 
 jobs:
   apply:
-    if: contains(github.event.head_commit.message, 'TLC_TRANSPORT') || contains(github.event.head_commit.message, 'trigger formal TLC transport') || contains(github.event.head_commit.message, 'stage formal TLC update')
+    if: contains(github.event.head_commit.message, 'TLC_TRANSPORT')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Download and apply update archive
+      - name: Download and apply code-only update archive
         run: |
-          curl -fsSL 'https://aka.doubaocdn.com/s/Of9Q35oHlf' -o /tmp/formal-tlc-update.tar.gz
-          tar xzf /tmp/formal-tlc-update.tar.gz
-      - name: Commit and push changes
-        run: |
+          curl -fsSL 'https://aka.doubaocdn.com/s/ToBXPGVUBA' -o /tmp/formal-tlc-update-code.tar.gz
+          tar xzf /tmp/formal-tlc-update-code.tar.gz
           git config user.name 'Thecnfor'
           git config user.email '99588418+Thecnfor@users.noreply.github.com'
-          rm -f .github/workflows/apply-formal-tlc-update.yml
           git add -A
           git status --short
           git diff --cached --quiet && exit 0

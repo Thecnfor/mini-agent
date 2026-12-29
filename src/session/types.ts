@@ -77,6 +77,16 @@ export interface AppendOptions {
 export interface SessionStore {
   getOrCreate(userId: string, sessionId: string): Promise<SessionState>;
   append(userId: string, sessionId: string, record: SessionRecord, options?: AppendOptions): Promise<void>;
+  /**
+   * 原子批量追加（可选）：整批要么全部落盘（version 增加 records.length），要么整批拒绝且无副作用。
+   * 未实现时调用方退化为逐条 `append`。
+   */
+  appendBatch?(
+    userId: string,
+    sessionId: string,
+    records: readonly SessionRecord[],
+    options?: AppendOptions,
+  ): Promise<void>;
   loadState(userId: string, sessionId: string): Promise<SessionState | undefined>;
   listSessions(userId: string): Promise<SessionSummaryInfo[]>;
   renameSession?(userId: string, oldSessionId: string, newSessionId: string): Promise<void>;

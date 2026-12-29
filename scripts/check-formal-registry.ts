@@ -7,12 +7,14 @@
  *   3. 每个 spec 中的 inv_*、*Test 与 temporal live_* 都必须被注册表收录（双向完整）
  *   4. 登记的回放测试文件引用其模型文件；至少一个 L0 测试标题包含 SHORT ID
  *   5. 列出的 vitest 文件都必须存在
+ *   6. 每个 spec 中定义的全部 inv_* 与 temporal live_* 都必须收录进 scripts/formal-targets.ts
  *
  * 运行：pnpm formal:registry（tsx scripts/check-formal-registry.ts）
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LIVENESS_TARGETS, SAFETY_TARGETS } from './formal-targets.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REGISTRY = path.join(ROOT, 'docs/formal/invariant-registry.md');
@@ -169,6 +171,56 @@ for (const [modelPath, defs] of modelDefs) {
   }
 }
 
+// 校验项 6：确保全部 inv_* / live_* 均在 scripts/formal-targets.ts 中被调度执行（消除漏跑漂移）。
+const safetyInvariantsBySpec = new Map<string, Set<string>>();
+for (const target of SAFETY_TARGETS) {
+  if (!existsSync(path.join(ROOT, target.spec))) {
+    fail(`formal-targets.ts: safety target 模型不存在 ${target.spec}`);
+    continue;
+  }
+  const set = safetyInvariantsBySpec.get(target.spec) ?? new Set<string>();
+  for (const inv of target.invariants) set.add(inv);
+  safetyInvariantsBySpec.set(target.spec, set);
+}
+const livenessBySpec = new Map<string, Set<string>>();
+for (const target of LIVENESS_TARGETS) {
+  if (!existsSync(path.join(ROOT, target.spec))) {
+    fail(`formal-targets.ts: liveness target 模型不存在 ${target.spec}`);
+    continue;
+  }
+  const set = livenessBySpec.get(target.spec) ?? new Set<string>();
+  set.add(target.temporal);
+  livenessBySpec.set(target.spec, set);
+}
+for (const [modelPath, defs] of modelDefs) {
+  const coveredInv = safetyInvariantsBySpec.get(modelPath) ?? new Set<string>();
+  const coveredLive = livenessBySpec.get(modelPath) ?? new Set<string>();
+  for (const def of defs) {
+    if (def.startsWith('inv_') && !coveredInv.has(def)) {
+      fail(`formal-targets.ts: ${modelPath} 的安全不变量 "${def}" 未收录进 SAFETY_TARGETS`);
+    }
+    if (def.startsWith('live_') && !coveredLive.has(def)) {
+      fail(`formal-targets.ts: ${modelPath} 的活性谓词 "${def}" 未收录进 LIVENESS_TARGETS`);
+    }
+  }
+}
+for (const target of SAFETY_TARGETS) {
+  const defs = modelDefs.get(target.spec);
+  if (!defs) continue;
+  for (const inv of target.invariants) {
+    if (!defs.has(inv)) {
+      fail(`formal-targets.ts: ${target.spec} 中不存在安全不变量 "${inv}"`);
+    }
+  }
+}
+for (const target of LIVENESS_TARGETS) {
+  const defs = modelDefs.get(target.spec);
+  if (!defs) continue;
+  if (!defs.has(target.temporal)) {
+    fail(`formal-targets.ts: ${target.spec} 中不存在活性谓词 "${target.temporal}"`);
+  }
+}
+
 if (errors.length > 0) {
   console.error(`✗ formal registry check failed (${errors.length} issue(s)):`);
   for (const err of errors) console.error(`  - ${err}`);
@@ -176,5 +228,6 @@ if (errors.length > 0) {
 }
 console.log(
   `✓ formal registry OK: ${rows.length} IDs, ${specFiles.length} Quint specs, ` +
-    `${rows.filter((r) => r.modelPath).length} model-linked rows`,
+    `${rows.filter((r) => r.modelPath).length} model-linked rows, ` +
+    `${SAFETY_TARGETS.length} safety / ${LIVENESS_TARGETS.length} liveness targets`,
 );

@@ -29,6 +29,15 @@ export interface LLMUsage {
   cachedTokens?: number;
 }
 
+export type LLMCallPhase = 'step' | 'wrap_up' | 'compaction';
+
+/** 当兼容网关迫使 provider 改写请求、击穿 Prefix KV-Cache 时返回的结构化降级信号。 */
+export interface LLMCacheDegradation {
+  code: 'OMIT_TOOLS_CACHE_BUST';
+  reason: string;
+  firstOccurrence: boolean;
+}
+
 export interface LLMGenerateResponse {
   content: string;
   thinking?: string;
@@ -37,6 +46,7 @@ export interface LLMGenerateResponse {
   usage?: LLMUsage;
   model: string;
   latencyMs: number;
+  cacheDegraded?: LLMCacheDegradation;
 }
 
 export interface LLMProvider {

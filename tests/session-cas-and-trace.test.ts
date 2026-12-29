@@ -138,7 +138,7 @@ describe('Session optimistic CAS, SQLite Trace persistence, and AgentRuntime uni
     try {
       const db = stores.db.getDb();
       const ver = db.prepare('PRAGMA user_version;').get() as { user_version: number };
-      expect(ver.user_version).toBe(2);
+      expect(ver.user_version).toBe(3);
       const idx = db
         .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_trace_spans_user_session'`)
         .get() as { name: string } | undefined;

@@ -155,19 +155,54 @@ export class SqliteSessionStore implements SessionStore {
     record: SessionRecord,
     options?: AppendOptions,
   ): Promise<void> {
+    this.appendMany(userId, sessionId, [record], options);
+  }
+
+  /**
+   * 原子批量追加：整批在单个 SAVEPOINT 事务内完成，只做一次 expectedVersion 校验，
+   * 版本号按记录数递增（k 条 => version + k）；任一条失败整批回滚，绝无半落盘。
+   */
+  async appendBatch(
+    userId: string,
+    sessionId: string,
+    records: readonly SessionRecord[],
+    options?: AppendOptions,
+  ): Promise<void> {
+    this.appendMany(userId, sessionId, records, options);
+  }
+
+  private appendMany(
+    userId: string,
+    sessionId: string,
+    records: readonly SessionRecord[],
+    options?: AppendOptions,
+  ): void {
     const safeUser = assertSafeId('userId', userId);
     const safeSession = assertSafeId('sessionId', sessionId);
     const db = this.database.getDb();
 
+    const conflict = (actual: number): AgentError =>
+      new AgentError(
+        'CONCURRENCY_CONFLICT',
+        `Session "${safeSession}" version mismatch: expected ${options?.expectedVersion}, actual ${actual}.`,
+        { retryable: true },
+      );
+
     this.database.transaction(() => {
       let row = this.getSessionRow(safeUser, safeSession);
+
+      if (records.length === 0) {
+        // 空批次：不产生任何写入，仅保留 expectedVersion 的冲突语义。
+        const actual = row ? Number(row.version) : 0;
+        if (options?.expectedVersion !== undefined && actual !== options.expectedVersion) {
+          throw conflict(actual);
+        }
+        return;
+      }
+
       if (!row) {
         if (options?.expectedVersion !== undefined && options.expectedVersion !== 0) {
-          throw new AgentError(
-            'CONCURRENCY_CONFLICT',
-            `Session "${safeSession}" version mismatch: expected ${options.expectedVersion}, actual 0.`,
-            { retryable: true },
-          );
+          throw conflict(0);
         }
         const now = new Date().toISOString();
         db.prepare(
@@ -182,11 +217,7 @@ export class SqliteSessionStore implements SessionStore {
 
       const currentVersion = Number(row.version);
       if (options?.expectedVersion !== undefined && currentVersion !== options.expectedVersion) {
-        throw new AgentError(
-          'CONCURRENCY_CONFLICT',
-          `Session "${safeSession}" version mismatch: expected ${options.expectedVersion}, actual ${currentVersion}.`,
-          { retryable: true },
-        );
+        throw conflict(currentVersion);
       }
 
       let updatedAt = row.updated_at;
@@ -199,47 +230,56 @@ export class SqliteSessionStore implements SessionStore {
       let maskedIdsJson = row.masked_ids_json;
       let latestCompactionJson = row.latest_compaction_json;
 
-      switch (record.type) {
-        case 'meta':
-          createdAt = record.createdAt;
-          updatedAt = record.createdAt;
-          break;
-        case 'message':
-          messageCount += 1;
-          updatedAt = record.message.timestamp;
-          if (
-            (record.message.role === 'user' || record.message.role === 'assistant') &&
-            record.message.content.trim().length > 0
-          ) {
-            lastPreview = record.message.content.replace(/\s+/g, ' ').trim().slice(0, 120);
-          }
-          break;
-        case 'todo_state':
-          todosJson = JSON.stringify(record.items);
-          openTodoCount = record.items.filter((t) => t.status === 'open').length;
-          nextTodoSeq = record.nextSeq;
-          updatedAt = record.timestamp;
-          break;
-        case 'compaction':
-          latestCompactionJson = JSON.stringify(record.compaction);
-          updatedAt = record.compaction.timestamp;
-          break;
-        case 'mask_checkpoint': {
-          const existingIds = JSON.parse(maskedIdsJson) as string[];
-          const seen = new Set(existingIds);
-          for (const id of record.checkpoint.maskedMessageIds) {
-            if (id && !seen.has(id)) {
-              seen.add(id);
-              existingIds.push(id);
+      const insertEvent = db.prepare(
+        `INSERT INTO session_events (user_id, session_id, version, record_type, payload_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      );
+
+      let version = currentVersion;
+      for (const record of records) {
+        switch (record.type) {
+          case 'meta':
+            createdAt = record.createdAt;
+            updatedAt = record.createdAt;
+            break;
+          case 'message':
+            messageCount += 1;
+            updatedAt = record.message.timestamp;
+            if (
+              (record.message.role === 'user' || record.message.role === 'assistant') &&
+              record.message.content.trim().length > 0
+            ) {
+              lastPreview = record.message.content.replace(/\s+/g, ' ').trim().slice(0, 120);
             }
+            break;
+          case 'todo_state':
+            todosJson = JSON.stringify(record.items);
+            openTodoCount = record.items.filter((t) => t.status === 'open').length;
+            nextTodoSeq = record.nextSeq;
+            updatedAt = record.timestamp;
+            break;
+          case 'compaction':
+            latestCompactionJson = JSON.stringify(record.compaction);
+            updatedAt = record.compaction.timestamp;
+            break;
+          case 'mask_checkpoint': {
+            const existingIds = JSON.parse(maskedIdsJson) as string[];
+            const seen = new Set(existingIds);
+            for (const id of record.checkpoint.maskedMessageIds) {
+              if (id && !seen.has(id)) {
+                seen.add(id);
+                existingIds.push(id);
+              }
+            }
+            maskedIdsJson = JSON.stringify(existingIds);
+            updatedAt = record.checkpoint.timestamp;
+            break;
           }
-          maskedIdsJson = JSON.stringify(existingIds);
-          updatedAt = record.checkpoint.timestamp;
-          break;
         }
+        version += 1;
+        insertEvent.run(safeUser, safeSession, version, record.type, JSON.stringify(record), updatedAt);
       }
 
-      const nextVersion = currentVersion + 1;
       const updateRes = db
         .prepare(
           `UPDATE sessions
@@ -250,7 +290,7 @@ export class SqliteSessionStore implements SessionStore {
            WHERE user_id = ? AND session_id = ? AND version = ?`,
         )
         .run(
-          nextVersion,
+          version,
           createdAt,
           updatedAt,
           messageCount,
@@ -272,11 +312,6 @@ export class SqliteSessionStore implements SessionStore {
           { retryable: true },
         );
       }
-
-      db.prepare(
-        `INSERT INTO session_events (user_id, session_id, version, record_type, payload_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      ).run(safeUser, safeSession, nextVersion, record.type, JSON.stringify(record), updatedAt);
     });
   }
 

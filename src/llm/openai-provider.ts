@@ -4,6 +4,7 @@ import { AgentError } from '../types/errors.js';
 import type { LLMMessage, SerializedToolCall } from '../types/messages.js';
 import { parseAssistantOutput, ThinkTagStreamSplitter } from './parser.js';
 import type {
+  LLMCacheDegradation,
   LLMGenerateRequest,
   LLMGenerateResponse,
   LLMProvider,
@@ -150,10 +151,22 @@ export class OpenAICompatibleProvider implements LLMProvider {
     );
   }
 
+  private makeOmitToolsDegradation(firstOccurrence: boolean): LLMCacheDegradation {
+    return {
+      code: 'OMIT_TOOLS_CACHE_BUST',
+      reason: 'Gateway rejected tool_choice="none"; omitted tools (prefix KV-cache invalidated).',
+      firstOccurrence,
+    };
+  }
+
   async generate(req: LLMGenerateRequest): Promise<LLMGenerateResponse> {
     const start = Date.now();
     try {
       const omitToolsForChoiceNone = req.toolChoice === 'none' && !this.supportsToolChoiceNone;
+      let cacheDegraded: LLMCacheDegradation | undefined =
+        omitToolsForChoiceNone && req.tools.length > 0
+          ? this.makeOmitToolsDegradation(false)
+          : undefined;
 
       if (req.onDelta) {
         const onDelta = req.onDelta;
@@ -189,6 +202,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
             if (this.isRejectedToolChoiceNone(err, req)) {
               this.supportsToolChoiceNone = false;
               omitTools = true;
+              if (req.tools.length > 0) {
+                cacheDegraded = this.makeOmitToolsDegradation(true);
+              }
               continue;
             }
             throw err;
@@ -264,6 +280,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
           toolCalls: parsed.toolCalls,
           finishReason,
           ...(usage !== undefined ? { usage } : {}),
+          ...(cacheDegraded ? { cacheDegraded } : {}),
           model: modelName,
           latencyMs: Date.now() - start,
         };
@@ -278,6 +295,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
       } catch (err) {
         if (this.isRejectedToolChoiceNone(err, req)) {
           this.supportsToolChoiceNone = false;
+          if (req.tools.length > 0) {
+            cacheDegraded = this.makeOmitToolsDegradation(true);
+          }
           completion = await this.client.chat.completions.create(
             this.buildRequestBody(req, true),
             req.signal ? { signal: req.signal } : undefined,
@@ -318,6 +338,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         toolCalls: parsed.toolCalls,
         finishReason: choice.finish_reason ?? 'stop',
         ...(usage !== undefined ? { usage } : {}),
+        ...(cacheDegraded ? { cacheDegraded } : {}),
         model: completion.model ?? this.model,
         latencyMs: Date.now() - start,
       };

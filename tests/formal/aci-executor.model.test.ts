@@ -527,3 +527,127 @@ describe('工具执行器：输出契约（A7 与截断特征）', () => {
     }
   });
 });
+
+describe('工具执行器：Abort 与 complete() 失败的幂等锁语义（A9 / #3）', () => {
+  class FaultyStore extends InMemoryIdempotencyStore {
+    failNextComplete = false;
+    override async complete(...args: Parameters<InMemoryIdempotencyStore['complete']>): Promise<void> {
+      if (this.failNextComplete) {
+        this.failNextComplete = false;
+        throw new Error('injected complete() failure');
+      }
+      return super.complete(...args);
+    }
+  }
+
+  function makeTool(
+    sideEffect: 'read' | 'write',
+    state: { executions: number; onExecute?: () => void; hang?: boolean },
+  ): ToolDefinition {
+    return {
+      name: 'k_tool',
+      description: 'keyed tool under test',
+      inputSchema: z.object({ key: z.string() }),
+      sideEffect,
+      idempotency: 'keyed',
+      timeoutMs: 2_000,
+      maxAutoRetries: 0,
+      classifyCall: () => ({ sideEffect, idempotency: 'keyed', semanticKey: 'same' }),
+      async execute() {
+        state.executions += 1;
+        state.onExecute?.();
+        if (state.hang) return new Promise<ToolExecutionOutput>(() => {});
+        return { data: { n: state.executions }, text: `n=${state.executions}` };
+      },
+    };
+  }
+
+  async function runCall(executor: ToolExecutor, id: string, signal?: AbortSignal) {
+    const [res] = await executor.executeBatch(
+      [call(id, 'k_tool', { key: 'x' })],
+      makeCtx(signal ? { signal } : {}),
+    );
+    return res!.envelope;
+  }
+
+  it('A9：keyed 写执行中被中止 -> 抛 ABORTED 且保留锁，同键后续调用 AMBIGUOUS_OUTCOME 不再执行', async () => {
+    const ac = new AbortController();
+    const state = { executions: 0, hang: true, onExecute: () => ac.abort() };
+    const executor = new ToolExecutor(new ToolRegistry().register(makeTool('write', state)).freeze(), {
+      idempotencyStore: new InMemoryIdempotencyStore(),
+      retryBaseDelayMs: 1,
+    });
+    await expect(runCall(executor, 'a1', ac.signal)).rejects.toMatchObject({ code: 'ABORTED' });
+    state.hang = false;
+    delete state.onExecute;
+    const env = await runCall(executor, 'a2');
+    expect(env.ok).toBe(false);
+    expect(env.errorCode).toBe('AMBIGUOUS_OUTCOME');
+    expect(state.executions).toBe(1);
+  });
+
+  it('A9：keyed 读被中止 -> 释放键，后续同键调用可正常执行', async () => {
+    const ac = new AbortController();
+    const state = { executions: 0, hang: true, onExecute: () => ac.abort() };
+    const executor = new ToolExecutor(new ToolRegistry().register(makeTool('read', state)).freeze(), {
+      idempotencyStore: new InMemoryIdempotencyStore(),
+      retryBaseDelayMs: 1,
+    });
+    await expect(runCall(executor, 'b1', ac.signal)).rejects.toMatchObject({ code: 'ABORTED' });
+    state.hang = false;
+    delete state.onExecute;
+    const env = await runCall(executor, 'b2');
+    expect(env.ok).toBe(true);
+    expect(state.executions).toBe(2);
+  });
+
+  it('A9：调用前已中止 -> 不抢锁，也不执行工具体', async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const state = { executions: 0 };
+    const store = new InMemoryIdempotencyStore();
+    const executor = new ToolExecutor(new ToolRegistry().register(makeTool('write', state)).freeze(), {
+      idempotencyStore: store,
+      retryBaseDelayMs: 1,
+    });
+    await expect(runCall(executor, 'c1', ac.signal)).rejects.toMatchObject({ code: 'ABORTED' });
+    expect(state.executions).toBe(0);
+    const env = await runCall(executor, 'c2');
+    expect(env.ok).toBe(true);
+    expect(state.executions).toBe(1);
+  });
+
+  it('A9：keyed 写 complete() 落库失败 -> 保留锁并返回 AMBIGUOUS_OUTCOME，同键重试被阻止', async () => {
+    const store = new FaultyStore();
+    const state = { executions: 0 };
+    const executor = new ToolExecutor(new ToolRegistry().register(makeTool('write', state)).freeze(), {
+      idempotencyStore: store,
+      retryBaseDelayMs: 1,
+    });
+    store.failNextComplete = true;
+    const first = await runCall(executor, 'd1');
+    expect(first.ok).toBe(false);
+    expect(first.errorCode).toBe('AMBIGUOUS_OUTCOME');
+    expect(first.retryable).toBe(false);
+    const second = await runCall(executor, 'd2');
+    expect(second.errorCode).toBe('AMBIGUOUS_OUTCOME');
+    expect(state.executions).toBe(1);
+  });
+
+  it('A9：keyed 读 complete() 落库失败 -> 释放键并可重试', async () => {
+    const store = new FaultyStore();
+    const state = { executions: 0 };
+    const executor = new ToolExecutor(new ToolRegistry().register(makeTool('read', state)).freeze(), {
+      idempotencyStore: store,
+      retryBaseDelayMs: 1,
+    });
+    store.failNextComplete = true;
+    const first = await runCall(executor, 'e1');
+    expect(first.ok).toBe(false);
+    expect(first.errorCode).toBe('TOOL_EXECUTION_ERROR');
+    expect(first.retryable).toBe(true);
+    const second = await runCall(executor, 'e2');
+    expect(second.ok).toBe(true);
+    expect(state.executions).toBe(2);
+  });
+});

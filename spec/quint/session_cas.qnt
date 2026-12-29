@@ -18,6 +18,8 @@
  *   inv_I5  缓存不超前：所有 handle 的 cachedVersion <= 当前 version
  *   staleRejectedTest      I3：过期 expectedVersion 被拒绝且无副作用
  *   noCasInvalidatesTest   I4 + I5：无 CAS 追加让其他 handle 缓存过期，但日志仍一致
+ *   batchAtomicTest        I6（#4）：原子批量追加 2 条消息，version 同步 +2
+ *   staleBatchRejectedTest I6（#4）：过期 expectedVersion 的批量追加整批拒绝、无半落盘
  */
 module session_cas {
   type Session = { version: int, log: List[int] }
@@ -65,6 +67,25 @@ module session_cas {
     nextMsgId' = nextMsgId + 1,
   }
 
+  /// 原子批量 CAS 追加（#4）：整批追加 2 条消息，version 同步 +2。
+  action appendBatchCas(h) = all {
+    handles.get(h).cachedVersion == sessions.get(SID).version,
+    sessions' = sessions.set(SID, {
+      version: sessions.get(SID).version + 2,
+      log: sessions.get(SID).log.append(nextMsgId).append(nextMsgId + 1),
+    }),
+    handles' = handles.set(h, { cachedVersion: sessions.get(SID).version + 2 }),
+    nextMsgId' = nextMsgId + 2,
+  }
+
+  /// 过期 expectedVersion 的批量追加（#4）：必须整批拒绝（无半落盘），并刷新该 handle 缓存。
+  action staleBatchAppend(h) = all {
+    handles.get(h).cachedVersion < sessions.get(SID).version,
+    sessions' = sessions,
+    handles' = handles.set(h, { cachedVersion: sessions.get(SID).version }),
+    nextMsgId' = nextMsgId,
+  }
+
   /// 从存储重新加载，刷新 handle 的缓存版本
   action reload(h) = all {
     handles' = handles.set(h, { cachedVersion: sessions.get(SID).version }),
@@ -78,6 +99,8 @@ module session_cas {
       appendCas(h),
       staleAppend(h),
       appendNoCas(h),
+      appendBatchCas(h),
+      staleBatchAppend(h),
       reload(h),
     }
   }
@@ -134,6 +157,32 @@ module session_cas {
       assert(sessions.get(SID).version == 2),
       assert(sessions.get(SID).log == [0, 1]),
       assert(handles.get(1).cachedVersion == 2),
+      sessions' = sessions,
+      handles' = handles,
+      nextMsgId' = nextMsgId,
+    })
+
+  run batchAtomicTest = init
+    .then(appendBatchCas(0))
+    .then(all {
+      assert(sessions.get(SID).version == 2),
+      assert(sessions.get(SID).log == [0, 1]),
+      assert(handles.get(0).cachedVersion == 2),
+      assert(handles.get(1).cachedVersion == 0),
+      assert(nextMsgId == 2),
+      sessions' = sessions,
+      handles' = handles,
+      nextMsgId' = nextMsgId,
+    })
+
+  run staleBatchRejectedTest = init
+    .then(appendBatchCas(0))
+    .then(staleBatchAppend(1))
+    .then(all {
+      assert(sessions.get(SID).version == 2),
+      assert(sessions.get(SID).log == [0, 1]),
+      assert(handles.get(1).cachedVersion == 2),
+      assert(nextMsgId == 2),
       sessions' = sessions,
       handles' = handles,
       nextMsgId' = nextMsgId,

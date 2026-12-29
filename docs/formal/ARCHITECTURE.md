@@ -134,7 +134,9 @@ scripts/
   2. 登记了模型文件的 ID，其谓词名必须是该 `.qnt` 中真实定义的 `inv_*` / `*Test` / `temporal live_*`；
   3. spec 中每个 `inv_*`、`*Test` 与 `temporal live_*` 都必须被注册表收录（双向完整）；
   4. 登记的回放测试文件必须引用对应 spec 文件；
-  5. 每条 ID 的 vitest 文件存在，且至少一个 L0 测试标题含该 `SHORT` ID。
+  5. 每条 ID 的 vitest 文件存在，且至少一个 L0 测试标题含该 `SHORT` ID；
+  6. 每个 `.qnt` 中定义的全部 `inv_*` 与 `temporal live_*` 必须 100% 收录进 `scripts/formal-targets.ts`
+     （`formal:run` 与 `formal:verify` 共用该单一真源，消除命令行与脚本配置漂移）。
 
 ## 5. 建模与回放约定（踩坑记录）
 
@@ -198,6 +200,39 @@ scripts/
   - `formal` job：`pnpm formal:check`（registry + 六份 spec typecheck/test/run + MBT 回放 + 前后端 L0；
     Quint 已锁定在 devDependencies，无需额外 action）。
 - **Nightly + 手动（`.github/workflows/formal-verify.yml`）**
+  - JDK 21 下运行 `pnpm formal:verify`（Apalache 有界安全 + TLC 活性 + 变异反例自检）。
+
+## 8. 形式化架构设计原则与面向 `#8–#12` 新架构的演进蓝图
+
+### 8.1 三条核心设计原则
+
+1. **单一真源机械闭环**：
+   `docs/formal/invariant-registry.md` ↔ `spec/quint/*.qnt` ↔ `scripts/formal-targets.ts` ↔
+   `tests/formal/` + `tests/refinement/` 四方由 `pnpm formal:registry` 自动校验，禁止在 `package.json`
+   硬编码第二份 `invariants` 列表或手写第二份 `spec/tla/*.tla`。
+2. **生产代码零测试膨胀**：
+   禁止为了 MBT `snapshot()` 在生产热路径保留无界历史数组。以 `TurnGate` 为范式：
+   通过构造函数选项 `{ trackHistory?: boolean }`（生产传 `false`，测试/MBT 默认 `true`）
+   物理隔离状态机协议与回放观测日志，避免长会话内存泄漏。
+3. **故障注入优先的 MBT 范式**：
+   高风险边界必须直接建入 Quint 动作并由驱动注入真实故障，而非停留在理想路径：
+   - `tool_executor.qnt`：`callAbort`（执行中中止）与 `callCompleteError`（`idempotencyStore.complete()` 落库失败）验证 keyed 写锁保留、keyed 读释放（`EXEC-A9` / `#3`）；
+   - `session_cas.qnt`：`appendBatchCas` / `staleBatchAppend` 验证批量追加原子性与冲突零副作用（`CAS-I6` / `#4`）。
+
+### 8.2 面向 `#8–#12`（嵌入式 Web / Electron SDK）的验证演进蓝图
+
+本阶段尚未拆包改造 `#8–#12`，以下设计作为未来落地时的形式化验收前置标准：
+
+| 新增域前缀 | 模型 / 测试层 | 关键安全与活性不变量 |
+| --- | --- | --- |
+| `CURSOR`（`#11`） | `spec/quint/co_cursor.qnt` + `co_cursor_liveness` + Shadow DOM MBT | 状态机 `idle → locating → guiding → awaiting_confirm → acting → aborted`；**安全**：Abort/元素卸载/路由切换后零悬空确认态、零误执行 `write` Action；**活性**：`WF(settle)` 下确认态与执行态最终离开活跃并回到 `idle`/`aborted`（配去掉 `weakFair` 的 TLC 变异反例自检）。 |
+| `GW`（`#12`） | `spec/quint/gateway_quota.qnt` + Thin-Proxy 单测 | **安全**：单用户并发锁死（`inFlight <= maxConcurrency`）、窗口 Token/费用配额不越界、上游失败释放并发槽不泄露、未授权/白名单外模型/篡改系统前缀必被拒绝。 |
+| `ACT` / `WEB`（`#9/#10`） | L0 `fast-check` 属性测试 | **前缀稳定**：跨路由增删动态 Action 时 `staticPrefixHash` 恒定不变；**护栏一致**：`agent.act()`（L0）与 `agent.run()`（L1/L2）共享 Zod 校验、幂等与不可信输出包裹；**快照确定性**：`Surface.observe()` 严格过滤隐藏/禁用态，相同内存态产出字节一致快照。 |
+
+**多包演进与门禁分层**：
+- 拆分为 pnpm workspace 后，各包只保留与自身职责相关的域前缀并在根级统一运行 `pnpm formal:registry`；
+- **PR 门禁（零 JVM）**：`formal:registry` + `formal:typecheck` + `formal:test` + `formal:run`（TS 后端）+ `formal:replay` + `formal:l0`；
+- **Nightly / 手动（JDK 21）**：`formal:verify`（Apalache 符号安全检验 + TLC 活性检验 + 变异反例自检）。
   - `schedule`（每日 UTC 18:00）+ `workflow_dispatch`。
   - 安装 Temurin JDK 21（Apalache 0.62.4 与 TLC backend 需要），运行 `pnpm formal:verify`，
     失败时上传 `.formal-out/*.itf.json` 反例与 `.formal-out/mutants/*.log` 变异日志 artifact。

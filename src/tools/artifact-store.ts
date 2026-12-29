@@ -23,6 +23,8 @@ export interface StoredToolArtifact {
 }
 
 export interface ReadToolArtifactOptions {
+  /** 调用方 userId；产物带归属标记时必须匹配，否则按不存在处理。 */
+  userId?: string;
   offset?: number;
   limit?: number;
   query?: string;
@@ -47,6 +49,7 @@ export interface ReadToolArtifactResult {
 
 interface ArtifactSidecar {
   id: string;
+  userId?: string;
   createdAt: string;
   bytes: number;
   lines: number;
@@ -82,7 +85,7 @@ export class ToolArtifactStore {
     return join(this.rootDir, `${id}.${ext}`);
   }
 
-  async store(text: string): Promise<StoredToolArtifact> {
+  async store(text: string, opts: { userId?: string } = {}): Promise<StoredToolArtifact> {
     await mkdir(this.rootDir, { recursive: true });
     await this.maybeCleanup();
 
@@ -108,6 +111,7 @@ export class ToolArtifactStore {
     const jsonPath = this.pathFor(id, 'json');
     const sidecar: ArtifactSidecar = {
       id,
+      ...(opts.userId ? { userId: opts.userId } : {}),
       createdAt: new Date(nowMs).toISOString(),
       bytes,
       lines,
@@ -115,7 +119,13 @@ export class ToolArtifactStore {
     };
 
     await writeFileAtomic(txtPath, storedText, { encoding: 'utf8' });
-    await writeFileAtomic(jsonPath, JSON.stringify(sidecar), { encoding: 'utf8' });
+    try {
+      await writeFileAtomic(jsonPath, JSON.stringify(sidecar), { encoding: 'utf8' });
+    } catch (err) {
+      // 双写失败时回收已写入的正文，避免留下无归属信息的孤儿文件。
+      await unlink(txtPath).catch(() => {});
+      throw err;
+    }
 
     return {
       id,
@@ -141,6 +151,12 @@ export class ToolArtifactStore {
 
   async read(id: string, opts: ReadToolArtifactOptions = {}): Promise<ReadToolArtifactResult> {
     if (!isToolArtifactId(id)) throw new Error(`Invalid artifact id: ${id}`);
+    // 多租户隔离：带归属标记的产物仅允许同一 userId 读取；越权与不存在不可区分。
+    const sidecar = await this.readSidecar(id);
+    // 历史/无归属标记的产物（sidecar 缺失或无 userId）保持兼容放行。
+    if (sidecar?.userId !== undefined && sidecar.userId !== opts.userId) {
+      throw new Error(`Artifact not found: ${id}`);
+    }
     const text = await readFile(this.pathFor(id, 'txt'), 'utf8');
     const lines = text.length === 0 ? [] : text.split(/\r?\n/);
     const totalLines = lines.length;

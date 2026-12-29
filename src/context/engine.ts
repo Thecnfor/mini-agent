@@ -13,6 +13,7 @@ import {
   DEFAULT_COMPACTION_CONFIG,
   groupIntoAtomicTurns,
   type CompactionConfig,
+  type CompactionLlmCallInfo,
   type CompactionResult,
 } from './compactor.js';
 import { GptTokenEstimator, type TokenEstimator } from './tokenizer.js';
@@ -160,6 +161,7 @@ export class ContextEngine {
     signal?: AbortSignal;
     force?: boolean;
     cacheIdleMs?: number;
+    onLlmCall?: (info: CompactionLlmCallInfo) => void | Promise<void>;
   }): Promise<CompactionResult> {
     return compactIfNeeded({
       messages: input.state.messages,
@@ -174,6 +176,7 @@ export class ContextEngine {
       signal: input.signal,
       force: input.force,
       ...(input.cacheIdleMs !== undefined ? { cacheIdleMs: input.cacheIdleMs } : {}),
+      ...(input.onLlmCall ? { onLlmCall: input.onLlmCall } : {}),
     });
   }
 

@@ -29,6 +29,10 @@
  *   keyedErrorReleasesTest     A4：非歧义工具错误 -> 释放键，可重新执行
  *   keyedAmbiguousErrorTest    A4：歧义工具错误 -> 锁保留
  *   nonIdemTimeoutTest         A5：非幂等写超时 -> AMBIGUOUS_OUTCOME，不重试
+ *   keyedWriteAbortLocksTest   A9（#3）：keyed 写执行中被中止 -> 保留锁，后续同键调用 AMBIGUOUS_OUTCOME
+ *   keyedReadAbortReleasesTest A9（#3）：keyed 读被中止 -> 释放键，可安全重试
+ *   keyedWriteCompleteFailLocksTest  A9（#3）：keyed 写 complete() 落库失败 -> 保留锁并返回 AMBIGUOUS_OUTCOME
+ *   keyedReadCompleteFailReleasesTest A9（#3）：keyed 读 complete() 失败 -> 释放键
  */
 module tool_executor {
   pure val KINDS = Set("keyed_write", "keyed_read", "nonidempotent_write")
@@ -39,6 +43,8 @@ module tool_executor {
   pure val OUTCOME_RETRY_TIMEOUT = "timeout_retryable"
   pure val OUTCOME_ERROR = "error"
   pure val OUTCOME_AMBIGUOUS_ERROR = "ambiguous_error"
+  pure val OUTCOME_ABORTED = "aborted"
+  pure val OUTCOME_AMBIGUOUS_COMPLETE = "ambiguous_complete"
 
   var kind: str
   var keyState: str                 // "absent" | "in_progress" | "succeeded"（非幂等恒为 absent）
@@ -151,6 +157,35 @@ module tool_executor {
     kind' = kind,
   }
 
+  /// 执行中被中止（#3）：keyed 写可能已发出外部请求，保留锁；keyed 读释放。
+  action callAbort = all {
+    not(isKeyed(kind)) or keyState == "absent",
+    attempts' = attempts + 1,
+    nextSeq' = nextSeq + 1,
+    keyState' = if (kind == "keyed_write") "in_progress" else "absent",
+    keyOutput' = keyOutput,
+    lastOutcome' = OUTCOME_ABORTED,
+    lastReturnedOutput' = -1,
+    outcomes' = outcomes.append(OUTCOME_ABORTED),
+    kind' = kind,
+  }
+
+  /// 工具体成功但 idempotencyStore.complete() 落库失败（#3）：keyed 写保留锁并 AMBIGUOUS，keyed 读释放键。
+  action callCompleteError = all {
+    isKeyed(kind),
+    keyState == "absent",
+    attempts' = attempts + 1,
+    nextSeq' = nextSeq + 1,
+    keyState' = if (kind == "keyed_write") "in_progress" else "absent",
+    keyOutput' = keyOutput,
+    lastOutcome' = if (kind == "keyed_write") OUTCOME_AMBIGUOUS_COMPLETE else OUTCOME_ERROR,
+    lastReturnedOutput' = -1,
+    outcomes' = outcomes.append(
+      if (kind == "keyed_write") OUTCOME_AMBIGUOUS_COMPLETE else OUTCOME_ERROR
+    ),
+    kind' = kind,
+  }
+
   action step = any {
     callSucceed,
     callReplay,
@@ -158,12 +193,20 @@ module tool_executor {
     callTimeout,
     callError,
     callAmbiguousError,
+    callAbort,
+    callCompleteError,
   }
 
   /// 锁存期间（in_progress）不可能返回 ok / replayed / timeout_retryable
   val inv_key_locked_no_success =
     (keyState == "in_progress") implies
-      lastOutcome.in(Set(OUTCOME_BUSY, OUTCOME_AMBIGUOUS_TIMEOUT, OUTCOME_AMBIGUOUS_ERROR))
+      lastOutcome.in(Set(
+        OUTCOME_BUSY,
+        OUTCOME_AMBIGUOUS_TIMEOUT,
+        OUTCOME_AMBIGUOUS_ERROR,
+        OUTCOME_ABORTED,
+        OUTCOME_AMBIGUOUS_COMPLETE
+      ))
 
   /// 回放输出恒等于 keyOutput
   val inv_key_replay_output =
@@ -278,6 +321,81 @@ module tool_executor {
     .then(all {
       assert(lastOutcome == "ambiguous_busy"),
       assert(attempts == 1),
+      kind' = kind, keyState' = keyState, keyOutput' = keyOutput,
+      attempts' = attempts, nextSeq' = nextSeq, lastOutcome' = lastOutcome,
+      lastReturnedOutput' = lastReturnedOutput, outcomes' = outcomes,
+    })
+
+  run keyedWriteAbortLocksTest = initWith("keyed_write")
+    .then(callAbort)
+    .then(all {
+      assert(keyState == "in_progress"),
+      assert(lastOutcome == "aborted"),
+      assert(attempts == 1),
+      kind' = kind, keyState' = keyState, keyOutput' = keyOutput,
+      attempts' = attempts, nextSeq' = nextSeq, lastOutcome' = lastOutcome,
+      lastReturnedOutput' = lastReturnedOutput, outcomes' = outcomes,
+    })
+    .then(callBlocked)
+    .then(all {
+      assert(keyState == "in_progress"),
+      assert(lastOutcome == "ambiguous_busy"),
+      assert(attempts == 1),
+      kind' = kind, keyState' = keyState, keyOutput' = keyOutput,
+      attempts' = attempts, nextSeq' = nextSeq, lastOutcome' = lastOutcome,
+      lastReturnedOutput' = lastReturnedOutput, outcomes' = outcomes,
+    })
+
+  run keyedReadAbortReleasesTest = initWith("keyed_read")
+    .then(callAbort)
+    .then(all {
+      assert(keyState == "absent"),
+      assert(lastOutcome == "aborted"),
+      kind' = kind, keyState' = keyState, keyOutput' = keyOutput,
+      attempts' = attempts, nextSeq' = nextSeq, lastOutcome' = lastOutcome,
+      lastReturnedOutput' = lastReturnedOutput, outcomes' = outcomes,
+    })
+    .then(callSucceed)
+    .then(all {
+      assert(keyState == "succeeded"),
+      assert(attempts == 2),
+      kind' = kind, keyState' = keyState, keyOutput' = keyOutput,
+      attempts' = attempts, nextSeq' = nextSeq, lastOutcome' = lastOutcome,
+      lastReturnedOutput' = lastReturnedOutput, outcomes' = outcomes,
+    })
+
+  run keyedWriteCompleteFailLocksTest = initWith("keyed_write")
+    .then(callCompleteError)
+    .then(all {
+      assert(keyState == "in_progress"),
+      assert(lastOutcome == "ambiguous_complete"),
+      assert(attempts == 1),
+      kind' = kind, keyState' = keyState, keyOutput' = keyOutput,
+      attempts' = attempts, nextSeq' = nextSeq, lastOutcome' = lastOutcome,
+      lastReturnedOutput' = lastReturnedOutput, outcomes' = outcomes,
+    })
+    .then(callBlocked)
+    .then(all {
+      assert(lastOutcome == "ambiguous_busy"),
+      assert(attempts == 1),
+      kind' = kind, keyState' = keyState, keyOutput' = keyOutput,
+      attempts' = attempts, nextSeq' = nextSeq, lastOutcome' = lastOutcome,
+      lastReturnedOutput' = lastReturnedOutput, outcomes' = outcomes,
+    })
+
+  run keyedReadCompleteFailReleasesTest = initWith("keyed_read")
+    .then(callCompleteError)
+    .then(all {
+      assert(keyState == "absent"),
+      assert(lastOutcome == "error"),
+      kind' = kind, keyState' = keyState, keyOutput' = keyOutput,
+      attempts' = attempts, nextSeq' = nextSeq, lastOutcome' = lastOutcome,
+      lastReturnedOutput' = lastReturnedOutput, outcomes' = outcomes,
+    })
+    .then(callSucceed)
+    .then(all {
+      assert(keyState == "succeeded"),
+      assert(attempts == 2),
       kind' = kind, keyState' = keyState, keyOutput' = keyOutput,
       attempts' = attempts, nextSeq' = nextSeq, lastOutcome' = lastOutcome,
       lastReturnedOutput' = lastReturnedOutput, outcomes' = outcomes,

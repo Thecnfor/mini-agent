@@ -2,7 +2,22 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
+
+const DEFAULT_TRACE_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
+
+export interface PruneExpiredOptions {
+  nowMs?: number;
+  /** Trace 默认保留 30 天。 */
+  traceRetentionMs?: number;
+  /** 可选 Trace 最大保留行数（按 id 保留最新 N 行）。 */
+  maxTraceSpans?: number;
+}
+
+export interface PruneExpiredResult {
+  idempotencyDeleted: number;
+  traceSpansDeleted: number;
+}
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sessions (
@@ -76,6 +91,13 @@ CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
   VALUES ('delete', old.rowid, old.user_id, old.tokens, old.source);
 END;
 
+CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
+  INSERT INTO memories_fts(memories_fts, rowid, user_id, tokens, source)
+  VALUES ('delete', old.rowid, old.user_id, old.tokens, old.source);
+  INSERT INTO memories_fts(rowid, user_id, tokens, source)
+  VALUES (new.rowid, new.user_id, new.tokens, new.source);
+END;
+
 CREATE TABLE IF NOT EXISTS idempotency_keys (
   idem_key TEXT PRIMARY KEY,
   status TEXT NOT NULL,
@@ -106,6 +128,23 @@ CREATE INDEX IF NOT EXISTS idx_trace_spans_user_session
 
 CREATE INDEX IF NOT EXISTS idx_trace_spans_trace
   ON trace_spans (trace_id, id ASC);
+
+CREATE INDEX IF NOT EXISTS idx_trace_spans_timestamp
+  ON trace_spans (timestamp ASC);
+`;
+
+const MEMORIES_AU_TRIGGER_SQL = `
+CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
+  INSERT INTO memories_fts(memories_fts, rowid, user_id, tokens, source)
+  VALUES ('delete', old.rowid, old.user_id, old.tokens, old.source);
+  INSERT INTO memories_fts(rowid, user_id, tokens, source)
+  VALUES (new.rowid, new.user_id, new.tokens, new.source);
+END;
+`;
+
+const TRACE_TIMESTAMP_INDEX_SQL = `
+CREATE INDEX IF NOT EXISTS idx_trace_spans_timestamp
+  ON trace_spans (timestamp ASC);
 `;
 
 export function resolveDbPath(baseDirOrDbPath: string, filename = 'mini-agent.db'): string {
@@ -138,15 +177,85 @@ export class AgentDatabase {
     this.migrate();
   }
 
+  private hasColumn(table: string, column: string): boolean {
+    const rows = this.db.prepare(`PRAGMA table_info(${table});`).all() as unknown as Array<{ name: string }>;
+    return rows.some((r) => r.name === column);
+  }
+
+  private addColumnIfMissing(table: string, column: string, definition: string): void {
+    if (!this.hasColumn(table, column)) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+    }
+  }
+
   private migrate(): void {
     const row = this.db.prepare('PRAGMA user_version;').get() as { user_version?: number } | undefined;
     const currentVersion = Number(row?.user_version ?? 0);
+    // 更高版本数据库不做降级或破坏性操作。
     if (currentVersion >= SCHEMA_VERSION) {
       return;
     }
     this.transaction(() => {
-      this.db.exec(SCHEMA_SQL);
-      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+      if (currentVersion === 0) {
+        this.db.exec(SCHEMA_SQL);
+        this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+        return;
+      }
+
+      let version = currentVersion;
+      if (version < 2) {
+        // v1 → v2：按列存在性幂等补齐新增字段，再补齐缺省表与索引。
+        this.addColumnIfMissing('sessions', 'next_todo_seq', 'INTEGER NOT NULL DEFAULT 1');
+        this.addColumnIfMissing('sessions', 'masked_ids_json', "TEXT NOT NULL DEFAULT '[]'");
+        this.addColumnIfMissing('sessions', 'latest_compaction_json', 'TEXT');
+        this.addColumnIfMissing('trace_spans', 'user_id', "TEXT NOT NULL DEFAULT ''");
+        this.db.exec(SCHEMA_SQL);
+        version = 2;
+        this.db.exec(`PRAGMA user_version = ${version};`);
+      }
+
+      if (version < 3) {
+        // v2 → v3：补齐 memories_fts AFTER UPDATE 触发器、trace 时间索引，并重建 FTS 消除历史失同步。
+        this.db.exec(MEMORIES_AU_TRIGGER_SQL);
+        this.db.exec(TRACE_TIMESTAMP_INDEX_SQL);
+        this.db.exec(`INSERT INTO memories_fts(memories_fts) VALUES ('rebuild');`);
+        version = 3;
+        this.db.exec(`PRAGMA user_version = ${version};`);
+      }
+    });
+  }
+
+  /**
+   * 显式清理过期幂等记录与超期/超上限的 Trace Span。
+   */
+  pruneExpired(options: PruneExpiredOptions = {}): PruneExpiredResult {
+    const nowMs = options.nowMs ?? Date.now();
+    const traceRetentionMs = options.traceRetentionMs ?? DEFAULT_TRACE_RETENTION_MS;
+    const cutoffIso = new Date(nowMs - Math.max(0, traceRetentionMs)).toISOString();
+
+    return this.transaction(() => {
+      const idemRes = this.db
+        .prepare(`DELETE FROM idempotency_keys WHERE expires_at_ms <= ?`)
+        .run(nowMs);
+      let traceDeleted = Number(
+        this.db.prepare(`DELETE FROM trace_spans WHERE timestamp < ?`).run(cutoffIso).changes,
+      );
+      if (options.maxTraceSpans !== undefined && options.maxTraceSpans >= 0) {
+        const cap = Math.floor(options.maxTraceSpans);
+        const capRes = this.db
+          .prepare(
+            `DELETE FROM trace_spans
+             WHERE id NOT IN (
+               SELECT id FROM trace_spans ORDER BY id DESC LIMIT ?
+             )`,
+          )
+          .run(cap);
+        traceDeleted += Number(capRes.changes);
+      }
+      return {
+        idempotencyDeleted: Number(idemRes.changes),
+        traceSpansDeleted: traceDeleted,
+      };
     });
   }
 

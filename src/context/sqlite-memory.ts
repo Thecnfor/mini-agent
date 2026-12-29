@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { AgentDatabase, resolveDbPath } from '../storage/sqlite.js';
 import { assertSafeId } from '../utils/safe-id.js';
 import {
+  scoreMemoryQuery,
   tokenizeMixed,
   type MemoryRecallRequest,
   type MemorySnippet,
@@ -148,18 +149,35 @@ export class SqliteMemoryStore implements MemoryStore {
 
     if (rows.length === 0) return [];
 
-    // 分数 = 查询 token 被内容覆盖的比例（与 InMemoryMemoryStore 一致）。
-    // 不用 bm25 的绝对/相对数值：bm25 量级随语料规模变化，小语料下 top 命中会被
-    // 最小下限钳成接近 0 而永远过不了 0.45 门限，大语料下 top 命中又恒为 1.0
-    // 而让弱相关记忆混进注入。bm25 仅用于同一覆盖率下的排序先后。
+    const db = this.database.getDb();
+    const countRow = db
+      .prepare(`SELECT COUNT(*) AS cnt FROM memories WHERE user_id = ?`)
+      .get(safeUser) as { cnt?: number } | undefined;
+    const corpusSize = Math.max(1, Number(countRow?.cnt ?? rows.length));
+
+    const dfStmt = db.prepare(
+      `SELECT COUNT(*) AS cnt
+       FROM memories_fts
+       JOIN memories m ON m.rowid = memories_fts.rowid
+       WHERE memories_fts MATCH ? AND m.user_id = ?`,
+    );
+    const docFreq = new Map<string, number>();
+    for (const tok of queryTokens.slice(0, 24)) {
+      const ftsTok = `"${tok.replace(/"/g, '""')}"`;
+      const dfRow = dfStmt.get(ftsTok, safeUser) as { cnt?: number } | undefined;
+      docFreq.set(tok, Number(dfRow?.cnt ?? 0));
+    }
+
+    // 与 InMemoryMemoryStore 共用平滑 IDF + 停用词降权加权覆盖率（严格 [0, 1]）。
+    // bm25 仅用于同分时的 tie-breaker，避免语料规模变化破坏 0.45 绝对门限。
     const scored = rows
       .map((row) => {
         const entryTokens = new Set(tokenizeMixed(row.content));
-        let hits = 0;
-        for (const tok of queryTokens) {
-          if (entryTokens.has(tok)) hits += 1;
-        }
-        return { row, score: hits / queryTokens.length, rankAbs: Math.abs(row.rank) };
+        return {
+          row,
+          score: scoreMemoryQuery(queryTokens, entryTokens, docFreq, corpusSize),
+          rankAbs: Math.abs(row.rank),
+        };
       })
       .filter((item) => item.score > 0);
 

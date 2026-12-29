@@ -55,9 +55,22 @@ function emptySlot(): Slot {
   return { active: null, queue: [], started: [], completed: [], abortedPrompts: [], steered: [] };
 }
 
+export interface TurnGateOptions {
+  /**
+   * 是否累计 started/completed/abortedPrompts/steered 历史（仅供测试 snapshot 与 MBT 回放）。
+   * 生产 CLI 设为 false，避免长会话中无界增长。默认 true。
+   */
+  trackHistory?: boolean;
+}
+
 export class TurnGate {
   private nextRequestId = 0;
   private slots = new Map<string, Slot>();
+  private readonly trackHistory: boolean;
+
+  constructor(options: TurnGateOptions = {}) {
+    this.trackHistory = options.trackHistory ?? true;
+  }
 
   private slot(sessionId: string): Slot {
     let s = this.slots.get(sessionId);
@@ -73,7 +86,7 @@ export class TurnGate {
     const requestId = (this.nextRequestId += 1);
     const controller = new AbortController();
     s.active = { requestId, prompt, controller, aborted: false };
-    s.started.push(prompt);
+    if (this.trackHistory) s.started.push(prompt);
     return { kind: 'started', requestId, controller, prompt };
   }
 
@@ -132,8 +145,10 @@ export class TurnGate {
     const active = s?.active;
     if (!s || !active || active.requestId !== requestId) return { owned: false };
     s.active = null;
-    if (wasAborted) s.abortedPrompts.push(active.prompt);
-    else s.completed.push(active.prompt);
+    if (this.trackHistory) {
+      if (wasAborted) s.abortedPrompts.push(active.prompt);
+      else s.completed.push(active.prompt);
+    }
     if (s.queue.length > 0) {
       const nextPrompt = s.queue.shift()!;
       const started = this.start(sessionId, nextPrompt);
@@ -151,7 +166,7 @@ export class TurnGate {
     if (!s || !active || active.aborted || s.queue.length === 0) return [];
     const taken = s.queue;
     s.queue = [];
-    s.steered.push(...taken);
+    if (this.trackHistory) s.steered.push(...taken);
     return taken;
   }
 

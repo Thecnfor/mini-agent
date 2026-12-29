@@ -307,6 +307,7 @@ export class ToolExecutor {
     output: ToolExecutionOutput,
     batchSize: number,
     replayed = false,
+    userId?: string,
   ): Promise<{ envelope: ToolResultEnvelope; metrics: ToolResultMetrics }> {
     const rawText = output.text;
     const wrapperOverhead = tool.untrustedOutput ? wrapUntrustedToolOutput(tool.name, '').length : 0;
@@ -331,7 +332,7 @@ export class ToolExecutor {
     let artifact: StoredToolArtifact | undefined;
     if (wouldTruncate && this.artifactStore) {
       try {
-        artifact = await this.artifactStore.store(rawText);
+        artifact = await this.artifactStore.store(rawText, userId ? { userId } : {});
       } catch {
         // Spill failure degrades to bounded inline output; never fail the tool call.
         artifact = undefined;
@@ -449,6 +450,10 @@ export class ToolExecutor {
     // keyed 幂等守卫：回放已完成输出，或阻止并发的重复执行。
     const isKeyed = classification.idempotency === 'keyed' && Boolean(classification.semanticKey);
     if (isKeyed) {
+      // 调用前已中止：不抢锁，直接中止（工具体尚未执行，不存在歧义）。
+      if (ctx.signal.aborted) {
+        throw new AgentError('ABORTED', 'Tool execution aborted.', { retryable: false });
+      }
       const claim = await this.idempotencyStore.claim(idempotencyKey, this.idempotencyTtlMs);
       if (claim.state === 'completed' && claim.record.output) {
         return {
@@ -457,7 +462,7 @@ export class ToolExecutor {
           idempotency: classification.idempotency,
           retries: 0,
           replayed: true,
-          ...(await this.formatSuccessOutput(tool, claim.record.output, batchSize, true)),
+          ...(await this.formatSuccessOutput(tool, claim.record.output, batchSize, true, ctx.userId)),
         };
       }
       if (claim.state === 'in_progress') {
@@ -511,7 +516,40 @@ export class ToolExecutor {
       );
 
       if (isKeyed) {
-        await this.idempotencyStore.complete(idempotencyKey, output, this.idempotencyTtlMs);
+        try {
+          await this.idempotencyStore.complete(idempotencyKey, output, this.idempotencyTtlMs);
+        } catch (completeErr) {
+          // 工具体已执行成功但结果未能落库：keyed 写的真实结果已不可知地生效，
+          // 必须保留 in_progress 锁，禁止同键重试造成重复写入；keyed 读则释放键。
+          const reason = completeErr instanceof Error ? completeErr.message : String(completeErr);
+          if (!isKeyedWrite) {
+            await this.idempotencyStore.release(idempotencyKey).catch(() => {});
+            return {
+              toolCall,
+              durationMs: Date.now() - start,
+              idempotency: classification.idempotency,
+              retries,
+              envelope: formatErrorEnvelope(
+                'TOOL_EXECUTION_ERROR',
+                `Tool "${tool.name}" ran but its result could not be recorded: ${reason}`,
+                true,
+                'This read can be retried safely.',
+              ),
+            };
+          }
+          return {
+            toolCall,
+            durationMs: Date.now() - start,
+            idempotency: classification.idempotency,
+            retries,
+            envelope: formatErrorEnvelope(
+              'AMBIGUOUS_OUTCOME',
+              `Keyed write tool "${tool.name}" executed but its outcome could not be recorded (${reason}); key remains locked.`,
+              false,
+              'Do NOT retry with a new idempotencyKey. Inspect current state first before attempting any compensating action.',
+            ),
+          };
+        }
       }
 
       return {
@@ -519,11 +557,13 @@ export class ToolExecutor {
         durationMs: Date.now() - start,
         idempotency: classification.idempotency,
         retries,
-        ...(await this.formatSuccessOutput(tool, output, batchSize)),
+        ...(await this.formatSuccessOutput(tool, output, batchSize, false, ctx.userId)),
       };
     } catch (err) {
       if (ctx.signal.aborted || (err instanceof AgentError && err.code === 'ABORTED')) {
-        if (isKeyed) {
+        // keyed 写可能已发出外部请求但未拿到响应：保留 in_progress 锁，后续同键调用判为 AMBIGUOUS_OUTCOME。
+        // keyed 读无副作用，可安全释放。
+        if (isKeyed && !isKeyedWrite) {
           await this.idempotencyStore.release(idempotencyKey);
         }
         throw err instanceof AgentError && err.code === 'ABORTED'

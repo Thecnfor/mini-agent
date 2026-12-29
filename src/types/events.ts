@@ -1,5 +1,5 @@
 import type { MemorySnippet } from '../context/memory.js';
-import type { LLMUsage } from '../llm/provider.js';
+import type { LLMCacheDegradation, LLMCallPhase, LLMUsage } from '../llm/provider.js';
 
 export type AgentEvent =
   | {
@@ -48,6 +48,7 @@ export type AgentEvent =
     }
   | {
       type: 'llm_response';
+      phase?: LLMCallPhase;
       traceId: string;
       turnId: string;
       step: number;
@@ -58,6 +59,17 @@ export type AgentEvent =
       prefixHash?: string;
       toolCallCount: number;
       usage?: LLMUsage;
+      cacheDegraded?: LLMCacheDegradation;
+    }
+  | {
+      type: 'cache_degraded';
+      traceId: string;
+      turnId: string;
+      step: number;
+      phase: LLMCallPhase;
+      code: LLMCacheDegradation['code'];
+      reason: string;
+      firstOccurrence: boolean;
     }
   | {
       type: 'thinking_delta';

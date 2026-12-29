@@ -110,7 +110,7 @@ describe('记忆层不变量（M1–M6）', () => {
     }
   });
 
-  it('M3：召回分数 = 查询 token 覆盖率（SQLite 与 InMemory 一致，弱命中不过 0.45 门限）', async () => {
+  it('M3：召回分数 = 平滑 IDF + 停用词降权加权覆盖率（SQLite 与 InMemory 同语料一致，弱命中不过 0.45 门限）', async () => {
     const dir = await makeTempDir();
     const bundle = createSqliteStores(dir);
     try {
@@ -124,7 +124,7 @@ describe('记忆层不变量（M1–M6）', () => {
         turnIndex: 1,
       });
 
-      // 8 个查询 bigram 里只命中「我们」1 个 → 1/8 = 0.13，被 0.45 门限过滤
+      // 8 个查询 bigram 里只命中停用词「我们」1 个 → 远低于 0.45 门限
       expect(hits.length).toBeGreaterThan(0);
       expect(hits.every((h) => h.content.includes('飞书'))).toBe(true);
       for (const h of hits) {
@@ -143,6 +143,7 @@ describe('记忆层不变量（M1–M6）', () => {
 
       const mem = new InMemoryMemoryStore();
       await mem.remember('u1', '我们团队使用飞书协作', 'fact');
+      await mem.remember('u1', '报销流程需要在每月 5 日前提交', 'fact');
       const memHits = await mem.recall({
         userId: 'u1',
         sessionId: 's1',
@@ -150,6 +151,46 @@ describe('记忆层不变量（M1–M6）', () => {
         turnIndex: 1,
       });
       expect(memHits[0]!.score).toBe(hits[0]!.score);
+    } finally {
+      bundle.close();
+    }
+  });
+
+  it('M3：高频泛词 + 稀有实体词混合查询（#7）：命中实体词显著高于仅命中泛词', async () => {
+    const dir = await makeTempDir();
+    const bundle = createSqliteStores(dir);
+    const mem = new InMemoryMemoryStore();
+    try {
+      const docs = [
+        '上次那个配置怎么改的已经忘了',
+        '上次那个接口怎么改的也记录过',
+        '上次那个页面怎么改的文档在这里',
+        'PostgreSQL index gin tuning note',
+        'how to do the last thing please',
+        'what can we do about the last one',
+      ];
+      for (const store of [bundle.memoryStore, mem]) {
+        for (const d of docs) await store.remember('u1', d, 'fact');
+      }
+
+      for (const store of [bundle.memoryStore, mem]) {
+        const cnHits = await store.recall({
+          userId: 'u1',
+          sessionId: 's1',
+          query: '上次那个 PostgreSQL 怎么改的',
+          turnIndex: 1,
+        });
+        expect(cnHits[0]!.content).toContain('PostgreSQL');
+
+        const enHits = await store.recall({
+          userId: 'u1',
+          sessionId: 's1',
+          query: 'how to do the last PostgreSQL tuning',
+          turnIndex: 1,
+        });
+        expect(enHits[0]!.content).toContain('PostgreSQL');
+        expect(enHits[0]!.score!).toBeGreaterThan(enHits[1]?.score ?? 0);
+      }
     } finally {
       bundle.close();
     }

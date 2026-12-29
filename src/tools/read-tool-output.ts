@@ -64,6 +64,7 @@ export const readToolOutputTool: ToolDefinition<typeof readToolOutputInputSchema
     const store = resolveArtifactStore(ctx);
     try {
       const result = await store.read(input.id, {
+        ...(ctx.userId ? { userId: ctx.userId } : {}),
         ...(input.offset !== undefined ? { offset: input.offset } : {}),
         limit: input.limit,
         ...(input.query ? { query: input.query } : {}),

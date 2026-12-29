@@ -149,6 +149,39 @@ function createCasDriver(kind: 'memory' | 'sqlite', seen: Set<string>) {
       nextSeq += 1;
       await refresh();
     },
+    async appendBatchCas(picks: { h: number }) {
+      seen.add('appendBatchCas');
+      const h = handle(picks);
+      const expectedVersion = initialVersion + cache[h];
+      const batch = [msgRecord(`m${nextSeq}`), msgRecord(`m${nextSeq + 1}`)];
+      await stores[h].appendBatch!(USER, SESSION, batch, { expectedVersion });
+      nextSeq += 2;
+      cache[h] = cache[h] + 2;
+      await refresh();
+    },
+    async staleBatchAppend(picks: { h: number }) {
+      seen.add('staleBatchAppend');
+      const h = handle(picks);
+      if (cache[h] >= snapshot.sessions.version) {
+        throw new Error(`staleBatchAppend(${h}) but cachedVersion is fresh`);
+      }
+      let rejected = false;
+      try {
+        await stores[h].appendBatch!(
+          USER,
+          SESSION,
+          [msgRecord(`stale${nextSeq}`), msgRecord(`stale${nextSeq + 1}`)],
+          { expectedVersion: initialVersion + cache[h] },
+        );
+      } catch (err) {
+        if (!(err instanceof AgentError && err.code === 'CONCURRENCY_CONFLICT')) throw err;
+        rejected = true;
+      }
+      if (!rejected) throw new Error(`staleBatchAppend(${h}) unexpectedly succeeded`);
+      const current = await stores[0].loadState(USER, SESSION);
+      cache[h] = current!.version - initialVersion;
+      await refresh();
+    },
     async reload(picks: { h: number }) {
       seen.add('reload');
       const h = handle(picks);
@@ -167,6 +200,8 @@ const casSchema = {
   appendCas: { h: pickInt },
   staleAppend: { h: pickInt },
   appendNoCas: { h: pickInt },
+  appendBatchCas: { h: pickInt },
+  staleBatchAppend: { h: pickInt },
   reload: { h: pickInt },
 };
 
@@ -196,9 +231,9 @@ describe('MBT：session_cas.qnt 回放会话存储 CAS', () => {
       const seen = new Set<string>();
       const result = await run({
         spec: SPEC,
-        nTraces: 8,
-        maxSteps: 10,
-        maxSamples: 200,
+        nTraces: 16,
+        maxSteps: 12,
+        maxSamples: 300,
         seed: '7',
         backend: 'typescript',
         quintBin,
@@ -206,7 +241,14 @@ describe('MBT：session_cas.qnt 回放会话存储 CAS', () => {
         stateCheck: stateCheck(deserializeState, compareCas),
       });
       expect(result.tracesReplayed).toBeGreaterThan(0);
-      for (const required of ['appendCas', 'staleAppend', 'appendNoCas', 'reload']) {
+      for (const required of [
+        'appendCas',
+        'staleAppend',
+        'appendNoCas',
+        'appendBatchCas',
+        'staleBatchAppend',
+        'reload',
+      ]) {
         expect(seen.has(required), `trace 未覆盖 ${required}`).toBe(true);
       }
     }, 180000);

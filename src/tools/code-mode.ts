@@ -1,5 +1,6 @@
 import { newAsyncContext, type QuickJSHandle } from 'quickjs-emscripten';
 import { z } from 'zod';
+import { AgentError } from '../types/errors.js';
 import { ToolError } from './errors.js';
 import type { ToolDefinition } from './types.js';
 
@@ -21,6 +22,22 @@ export interface CodeModeToolOptions {
 
 const DEFAULT_MAX_EXECUTION_MS = 10_000;
 const DEFAULT_MEMORY_LIMIT_BYTES = 64 * 1024 * 1024;
+
+/** QuickJS `dump(errorHandle)` 对 Error 返回普通对象，直接 String() 会退化为 "[object Object]"。 */
+export function formatQuickJsError(dumped: unknown): string {
+  if (typeof dumped === 'string') return dumped;
+  if (dumped && typeof dumped === 'object') {
+    const rec = dumped as { name?: unknown; message?: unknown; stack?: unknown };
+    const name = typeof rec.name === 'string' && rec.name ? rec.name : 'Error';
+    if (typeof rec.message === 'string') return `${name}: ${rec.message}`;
+    try {
+      return JSON.stringify(dumped);
+    } catch {
+      return name;
+    }
+  }
+  return String(dumped);
+}
 
 /**
  * Programmatic tool calling / Code Mode. Uses QuickJS (WASM isolation) through
@@ -49,14 +66,17 @@ export function createCodeModeTool(options: CodeModeToolOptions = {}): ToolDefin
         });
       }
       const allowed = new Set(ctx.availableTools ?? []);
+      if (ctx.signal.aborted) {
+        throw new AgentError('ABORTED', 'Code Mode execution aborted.', { retryable: false });
+      }
       const deadline = Date.now() + maxExecutionMs;
+      // newAsyncContext() 创建的 runtime 归 context 所有，context.dispose() 会一并释放，无需额外 runtime.dispose()。
       const context = await newAsyncContext();
       try {
         context.runtime.setMemoryLimit(memoryLimitBytes);
         context.runtime.setMaxStackSize(512 * 1024);
-        context.runtime.setInterruptHandler(() => Date.now() > deadline);
+        context.runtime.setInterruptHandler(() => ctx.signal.aborted || Date.now() > deadline);
 
-        let nestedSeq = 0;
         const callHandle = context.newAsyncifiedFunction('__callTool', async (nameHandle, argsJsonHandle) => {
           const name = context.getString(nameHandle);
           const argsJson = context.getString(argsJsonHandle);
@@ -77,7 +97,6 @@ export function createCodeModeTool(options: CodeModeToolOptions = {}): ToolDefin
               JSON.stringify({ ok: false, errorCode: 'INVALID_JSON_ARGUMENTS', message: 'Arguments must be JSON.' }),
             );
           }
-          nestedSeq += 1;
           const envelope = await ctx.invokeTool!(
             name,
             args,
@@ -123,9 +142,12 @@ for (const __name of __names) {
           const errHandle = evalResult.error;
           let message = 'Code Mode execution failed.';
           try {
-            message = String(context.dump(errHandle));
+            message = formatQuickJsError(context.dump(errHandle));
           } finally {
             errHandle.dispose();
+          }
+          if (ctx.signal.aborted) {
+            throw new AgentError('ABORTED', 'Code Mode execution aborted.', { retryable: false });
           }
           const interrupted = /interrupted/i.test(message);
           throw new ToolError(interrupted ? 'TOOL_TIMEOUT' : 'TOOL_EXECUTION_ERROR', message, {
@@ -139,7 +161,20 @@ for (const __name of __names) {
         const handle: QuickJSHandle = evalResult.value;
         let dumped: unknown;
         try {
-          dumped = context.dump(handle);
+          const state = context.getPromiseState(handle);
+          if (state.type === 'fulfilled' && !state.notAPromise) {
+            dumped = context.dump(state.value);
+            state.value.dispose();
+          } else if (state.type === 'fulfilled') {
+            dumped = context.dump(handle);
+          } else {
+            if (state.type === 'rejected') state.error.dispose();
+            throw new ToolError(
+              'TOOL_EXECUTION_ERROR',
+              'Promise/async return values are not supported in run_tools; call the synchronous tools.* functions and return a plain JSON value.',
+              { retryable: false },
+            );
+          }
         } finally {
           handle.dispose();
         }

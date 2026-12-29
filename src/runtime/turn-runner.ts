@@ -95,6 +95,18 @@ export async function executeAgentTurn(
     state.version = expectedVersion + 1;
   };
 
+  /** 原子批量落盘：优先走 store.appendBatch（单事务）；未实现时退化为逐条 CAS 追加。 */
+  const appendBatchWithCas = async (records: SessionRecord[]): Promise<void> => {
+    if (records.length === 0) return;
+    if (!deps.sessionStore.appendBatch) {
+      for (const record of records) await appendWithCas(record);
+      return;
+    }
+    const expectedVersion = state.version;
+    await deps.sessionStore.appendBatch(req.userId, req.sessionId, records, { expectedVersion });
+    state.version = expectedVersion + records.length;
+  };
+
   const maybeRemember = async (content: string, source: MemorySource): Promise<void> => {
     if (!isMemoryStore(deps.memoryProvider)) return;
     try {
@@ -183,6 +195,37 @@ export async function executeAgentTurn(
       ...(Number.isFinite(lastCacheActivityMs)
         ? { cacheIdleMs: Math.max(0, Date.now() - lastCacheActivityMs) }
         : {}),
+      onLlmCall: async (info) => {
+        await safeRecordTrace(deps.traceSink, {
+          kind: 'llm_call',
+          phase: 'compaction',
+          traceId: req.traceId,
+          turnId: req.turnId,
+          userId: req.userId,
+          sessionId: req.sessionId,
+          timestamp: new Date().toISOString(),
+          step: 0,
+          model: info.model,
+          latencyMs: info.latencyMs,
+          finishReason: info.finishReason,
+          estimatedPromptTokens: info.estimatedPromptTokens,
+          ...(info.usage ? { usage: info.usage } : {}),
+          ...(info.cacheDegraded ? { cacheDegraded: info.cacheDegraded } : {}),
+          toolCallCount: 0,
+        });
+        if (info.cacheDegraded) {
+          emit({
+            type: 'cache_degraded',
+            traceId: req.traceId,
+            turnId: req.turnId,
+            step: 0,
+            phase: 'compaction',
+            code: info.cacheDegraded.code,
+            reason: info.cacheDegraded.reason,
+            firstOccurrence: info.cacheDegraded.firstOccurrence,
+          });
+        }
+      },
     });
 
     if (compactResult.maskCheckpoint) {
@@ -292,6 +335,7 @@ export async function executeAgentTurn(
 
       emit({
         type: 'llm_response',
+        phase: 'step',
         traceId: req.traceId,
         turnId: req.turnId,
         step,
@@ -302,7 +346,20 @@ export async function executeAgentTurn(
         prefixHash: built.prefixHash,
         toolCallCount: llmResponse.toolCalls.length,
         ...(llmResponse.usage ? { usage: llmResponse.usage } : {}),
+        ...(llmResponse.cacheDegraded ? { cacheDegraded: llmResponse.cacheDegraded } : {}),
       });
+      if (llmResponse.cacheDegraded) {
+        emit({
+          type: 'cache_degraded',
+          traceId: req.traceId,
+          turnId: req.turnId,
+          step,
+          phase: 'step',
+          code: llmResponse.cacheDegraded.code,
+          reason: llmResponse.cacheDegraded.reason,
+          firstOccurrence: llmResponse.cacheDegraded.firstOccurrence,
+        });
+      }
 
       if (llmResponse.thinking) {
         emit({ type: 'thinking', traceId: req.traceId, turnId: req.turnId, step, text: llmResponse.thinking });
@@ -320,6 +377,7 @@ export async function executeAgentTurn(
 
       await safeRecordTrace(deps.traceSink, {
         kind: 'llm_call',
+        phase: 'step',
         traceId: req.traceId,
         turnId: req.turnId,
         userId: req.userId,
@@ -333,6 +391,7 @@ export async function executeAgentTurn(
         staticPrefixHash: built.staticPrefixHash,
         prefixHash: built.prefixHash,
         ...(llmResponse.usage ? { usage: llmResponse.usage } : {}),
+        ...(llmResponse.cacheDegraded ? { cacheDegraded: llmResponse.cacheDegraded } : {}),
         toolCallCount: llmResponse.toolCalls.length,
       });
 
@@ -442,31 +501,35 @@ export async function executeAgentTurn(
       try {
         executed = await deps.toolExecutor.executeBatch(llmResponse.toolCalls, toolCtx);
       } catch (batchErr) {
-        // 为每个 tool_call 写入配对的合成 ABORTED 响应，避免日志残留悬空 tool_calls。
-        for (const tc of llmResponse.toolCalls) {
-          const abortedToolMsg: ToolStoredMessage = {
-            id: makeRuntimeId('msg'),
-            turnId: req.turnId,
-            role: 'tool',
-            toolCallId: tc.id,
-            toolName: tc.name,
-            content: JSON.stringify({
-              ok: false,
-              errorCode: 'ABORTED',
-              message: 'Tool execution aborted by caller.',
-              retryable: false,
-            }),
+        // 为每个 tool_call 写入配对的合成 ABORTED 响应（整批原子落盘），避免日志残留悬空 tool_calls。
+        const abortedMsgs: ToolStoredMessage[] = llmResponse.toolCalls.map((tc) => ({
+          id: makeRuntimeId('msg'),
+          turnId: req.turnId,
+          role: 'tool',
+          toolCallId: tc.id,
+          toolName: tc.name,
+          content: JSON.stringify({
             ok: false,
             errorCode: 'ABORTED',
-            timestamp: new Date().toISOString(),
-          };
-          state.messages.push(abortedToolMsg);
-          await appendWithCas({ type: 'message', message: abortedToolMsg });
-        }
+            message: 'Tool execution aborted by caller.',
+            retryable: false,
+          }),
+          ok: false,
+          errorCode: 'ABORTED',
+          timestamp: new Date().toISOString(),
+        }));
+        await appendBatchWithCas(abortedMsgs.map((message) => ({ type: 'message', message })));
+        state.messages.push(...abortedMsgs);
         throw batchErr;
       }
 
       let shouldBreakLoop = false;
+      const pendingResults: Array<{
+        result: (typeof executed)[number];
+        toolMsg: ToolStoredMessage;
+        contentText: string;
+        errorCode: string | undefined;
+      }> = [];
       for (const result of executed) {
         let contentText = toModelObservation(result.envelope);
         let errorCode: string | undefined;
@@ -506,8 +569,14 @@ export async function executeAgentTurn(
           ...(artifact ? { artifact } : {}),
           timestamp: new Date().toISOString(),
         };
-        state.messages.push(toolMsg);
-        await appendWithCas({ type: 'message', message: toolMsg });
+        pendingResults.push({ result, toolMsg, contentText, errorCode });
+      }
+
+      // 整批工具结果在单事务内原子落盘，避免中途失败残留未闭合的 tool_calls。
+      await appendBatchWithCas(pendingResults.map((p) => ({ type: 'message', message: p.toolMsg })));
+      for (const p of pendingResults) state.messages.push(p.toolMsg);
+
+      for (const { result, contentText, errorCode } of pendingResults) {
 
         emit({
           type: 'tool_result',
@@ -613,6 +682,7 @@ export async function executeAgentTurn(
       });
       emit({
         type: 'llm_response',
+        phase: 'wrap_up',
         traceId: req.traceId,
         turnId: req.turnId,
         step: synthStep,
@@ -623,9 +693,23 @@ export async function executeAgentTurn(
         prefixHash: synthContext.prefixHash,
         toolCallCount: synthResp.toolCalls.length,
         ...(synthResp.usage ? { usage: synthResp.usage } : {}),
+        ...(synthResp.cacheDegraded ? { cacheDegraded: synthResp.cacheDegraded } : {}),
       });
+      if (synthResp.cacheDegraded) {
+        emit({
+          type: 'cache_degraded',
+          traceId: req.traceId,
+          turnId: req.turnId,
+          step: synthStep,
+          phase: 'wrap_up',
+          code: synthResp.cacheDegraded.code,
+          reason: synthResp.cacheDegraded.reason,
+          firstOccurrence: synthResp.cacheDegraded.firstOccurrence,
+        });
+      }
       await safeRecordTrace(deps.traceSink, {
         kind: 'llm_call',
+        phase: 'wrap_up',
         traceId: req.traceId,
         turnId: req.turnId,
         userId: req.userId,
@@ -639,12 +723,19 @@ export async function executeAgentTurn(
         staticPrefixHash: synthContext.staticPrefixHash,
         prefixHash: synthContext.prefixHash,
         ...(synthResp.usage ? { usage: synthResp.usage } : {}),
+        ...(synthResp.cacheDegraded ? { cacheDegraded: synthResp.cacheDegraded } : {}),
         toolCallCount: synthResp.toolCalls.length,
       });
       if (synthResp.content.trim().length > 0) {
         finalAnswer = synthResp.content.trim();
       }
-    } catch {
+    } catch (synthErr) {
+      // 用户中止必须透传：不写入兜底回复。
+      if (req.signal.aborted || (isAgentError(synthErr) && synthErr.code === 'ABORTED')) {
+        throw isAgentError(synthErr)
+          ? synthErr
+          : new AgentError('ABORTED', 'Turn aborted during wrap-up.', { retryable: false, cause: synthErr });
+      }
       // 收尾总结失败时保留确定性兜底文案。
     }
 

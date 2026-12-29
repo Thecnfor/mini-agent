@@ -11,6 +11,7 @@
 | CAS-I3 | 过期 expectedVersion 必须被拒绝（CONCURRENCY_CONFLICT）且无副作用，随后刷新本地缓存 | `staleRejectedTest` | `spec/quint/session_cas.qnt` | `tests/formal/session-cas.model.test.ts`, `tests/refinement/session_cas.mbt.test.ts` | `append(..., { expectedVersion })` 的 `AgentError('CONCURRENCY_CONFLICT')` 分支 |
 | CAS-I4 | 版本单调不减 | `noCasInvalidatesTest` | `spec/quint/session_cas.qnt` | `tests/formal/session-cas.model.test.ts`, `tests/refinement/session_cas.mbt.test.ts` | `append` 成功路径的版本递增（模型按构造保持） |
 | CAS-I5 | 无 CAS 追加（last-writer-wins）让其他 handle 缓存失效，但不破坏 I1/I2；任何 handle 的缓存版本不超前于存储 | `inv_I5`, `noCasInvalidatesTest` | `spec/quint/session_cas.qnt` | `tests/formal/session-cas.model.test.ts`, `tests/refinement/session_cas.mbt.test.ts` | `append` 无 `expectedVersion` 分支与 `reload`/`append` 冲突分支 |
+| CAS-I6 | 批量追加原子性（#4）：整批要么全部提交（version 增幅 == 批大小），要么整批拒绝且零副作用（无半落盘） | `batchAtomicTest`, `staleBatchRejectedTest` | `spec/quint/session_cas.qnt` | `tests/formal/session-cas.model.test.ts`, `tests/refinement/session_cas.mbt.test.ts` | `InMemorySessionStore.appendBatch` / `SqliteSessionStore.appendBatch` 与 `turn-runner.ts` `appendBatchWithCas` |
 | LOCK-L1 | 互斥与良构：同一 (userId, sessionId) 任意时刻至多一个持有者；queue 无重复且不含 holder | `inv_L1`, `fifoOrderTest` | `spec/quint/session_lock.qnt` | `tests/formal/session-lock.model.test.ts`, `tests/refinement/session_lock.mbt.test.ts` | `src/session/lock.ts` 的 `run` 临界区与 `isBusy` |
 | LOCK-L2 | queue 策略 FIFO：完成顺序 == 请求顺序；queue 恰为尚未终态且非当前 holder 的请求 | `inv_L2_completed_order`, `inv_L2_queue_shape`, `fifoOrderTest` | `spec/quint/session_lock.qnt` | `tests/formal/session-lock.model.test.ts`, `tests/refinement/session_lock.mbt.test.ts` | `SessionLockManager` 的 `slot.tail` 链与 `activeCount` |
 | LOCK-L3 | reject 策略快速失败：忙时并发请求立即 SESSION_BUSY(retryable)，不排队且不执行任务 | `inv_L3`, `rejectBusyTest` | `spec/quint/session_lock.qnt` | `tests/formal/session-lock.model.test.ts`, `tests/refinement/session_lock.mbt.test.ts` | `run` 中 `busyPolicy === 'reject' && slot.activeCount > 0` 抛错分支 |
@@ -26,6 +27,7 @@
 | EXEC-A6 | 前置校验：未知工具 / JSON 解析失败 / Schema 不符不执行工具且作为因果屏障 | — | —（L0） | `tests/formal/aci-executor.model.test.ts` | `prepareCall` 与 `executeBatch` 的 immediateError 分支 |
 | EXEC-A7 | 不可信输出：始终被 `<untrusted_tool_output>` 包裹，工具名被净化 | — | —（L0） | `tests/formal/aci-executor.model.test.ts` | `formatSuccessOutput` 与 `wrapUntrustedToolOutput` |
 | EXEC-A8 | 截断契约：输出文本（含提示串与不可信包裹）永不超过 maxOutputChars | — | —（L0） | `tests/formal/aci-executor.model.test.ts` | `truncateText` 与 `formatSuccessOutput` 预算计算 |
+| EXEC-A9 | Abort 与 complete() 失败的幂等锁语义（#3）：keyed 写执行中被中止 -> 抛 ABORTED 且保留 in_progress 锁，同键后续调用 AMBIGUOUS_OUTCOME；keyed 读中止释放键；keyed 写 complete() 落库失败 -> 保留锁并 AMBIGUOUS_OUTCOME；keyed 读 complete() 失败释放键；调用前已中止不抢锁 | `keyedWriteAbortLocksTest`, `keyedReadAbortReleasesTest`, `keyedWriteCompleteFailLocksTest`, `keyedReadCompleteFailReleasesTest` | `spec/quint/tool_executor.qnt` | `tests/formal/aci-executor.model.test.ts`, `tests/refinement/tool_executor.mbt.test.ts` | `ToolExecutor.invokePrepared` 的 abort catch 分支、独立 `complete()` try/catch 与调用前 `signal.aborted` 守卫 |
 | CTX-C1 | 配对：线上上下文中 assistant(tool_calls) 与 tool 响应严格成对 | — | —（L0：纯函数/结构不变量） | `tests/formal/context-compaction.invariants.test.ts` | `src/context/compaction.ts` / 上下文装配逻辑 |
 | CTX-C2 | 结构：system 恒在 index 0；有压缩时 index 1/2 为摘要 user/assistant 对 | — | —（L0） | `tests/formal/context-compaction.invariants.test.ts` | `sliceAfterCompaction` 与检查点应用 |
 | CTX-C3 | 原子性：压缩锚点存在于原始消息、非合成消息；保留区从 user 消息开始 | — | —（L0） | `tests/formal/context-compaction.invariants.test.ts` | 压缩锚点选择逻辑 |
@@ -37,7 +39,7 @@
 | CTX-C9 | 无抖动：同一状态连续压缩不会产出相同锚点，第二次仍严格缩小 | — | —（L0） | `tests/formal/context-compaction.invariants.test.ts` | 连续压缩路径 |
 | MEM-M1 | 隔离：list/recall 严格按 userId 隔离，跨用户删除无效 | — | —（L0：存储层不变量） | `tests/formal/memory-and-defects.test.ts` | `src/context/memory.ts` / `src/context/sqlite-memory.ts` |
 | MEM-M2 | 去重：同内容（大小写/空白差异）只保留一条 | — | —（L0） | `tests/formal/memory-and-defects.test.ts` | 记忆写入去重逻辑 |
-| MEM-M3 | 评分：召回分数 = 查询 token 覆盖率，弱命中低于 0.45 门限被过滤 | — | —（L0） | `tests/formal/memory-and-defects.test.ts` | 召回打分与阈值 |
+| MEM-M3 | 评分（#7）：召回分数 = 平滑 IDF + 中英文停用词降权的加权覆盖率（严格 `[0,1]`，弱命中低于 0.45 门限被过滤，SQLite 与 InMemory 同语料一致） | — | —（L0） | `tests/formal/memory-and-defects.test.ts` | `scoreMemoryQuery` 与两端 `recall()` |
 | MEM-M4 | 并列排序：时间戳相同时两种实现排序方向不同（特征化） | — | —（L0） | `tests/formal/memory-and-defects.test.ts` | `list()` 排序 |
 | MEM-M5 | 校验分歧：InMemory 不校验 userId 安全性，SQLite 拒绝（特征化） | — | —（L0） | `tests/formal/memory-and-defects.test.ts` | `assertSafeId` 在两种存储的调用差异 |
 | MEM-M6 | 密钥防护：memory 工具拒绝疑似密钥内容且不落库 | — | —（L0） | `tests/formal/memory-and-defects.test.ts` | `src/tools/memory.ts` 的密钥检测 |

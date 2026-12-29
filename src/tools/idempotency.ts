@@ -108,14 +108,23 @@ function rowToRecord(row: IdempotencyRow): IdempotencyRecord {
   };
 }
 
+export interface SqliteIdempotencyStoreOptions {
+  /** 惰性批量清理过期键的最小间隔（ms），避免每次 claim 都做全范围 DELETE。 */
+  pruneIntervalMs?: number;
+}
+
+const DEFAULT_IDEM_PRUNE_INTERVAL_MS = 60_000;
+
 /**
  * ACID SQLite 幂等台账，使 keyed 写入在 TTL 内跨重启保留。
  */
 export class SqliteIdempotencyStore implements IdempotencyStore {
   private readonly database: AgentDatabase;
   private readonly ownsDb: boolean;
+  private readonly pruneIntervalMs: number;
+  private lastPruneMs = Date.now();
 
-  constructor(databaseOrDir: AgentDatabase | string) {
+  constructor(databaseOrDir: AgentDatabase | string, options: SqliteIdempotencyStoreOptions = {}) {
     if (typeof databaseOrDir === 'string') {
       this.database = new AgentDatabase(resolveDbPath(databaseOrDir));
       this.ownsDb = true;
@@ -123,6 +132,17 @@ export class SqliteIdempotencyStore implements IdempotencyStore {
       this.database = databaseOrDir;
       this.ownsDb = false;
     }
+    this.pruneIntervalMs = options.pruneIntervalMs ?? DEFAULT_IDEM_PRUNE_INTERVAL_MS;
+  }
+
+  /** 显式清理已过期的幂等键记录，返回删除行数。 */
+  pruneExpired(nowMs = Date.now()): number {
+    this.lastPruneMs = nowMs;
+    const res = this.database
+      .getDb()
+      .prepare(`DELETE FROM idempotency_keys WHERE expires_at_ms <= ?`)
+      .run(nowMs);
+    return Number(res.changes);
   }
 
   async claim(key: string, ttlMs: number): Promise<ClaimResult> {
@@ -130,7 +150,9 @@ export class SqliteIdempotencyStore implements IdempotencyStore {
     const now = Date.now();
 
     return this.database.transaction(() => {
-      db.prepare(`DELETE FROM idempotency_keys WHERE expires_at_ms <= ?`).run(now);
+      if (now - this.lastPruneMs >= this.pruneIntervalMs) {
+        this.pruneExpired(now);
+      }
       const existing = db
         .prepare(
           `SELECT idem_key, status, output_json, updated_at_ms, expires_at_ms
@@ -139,7 +161,7 @@ export class SqliteIdempotencyStore implements IdempotencyStore {
         )
         .get(key) as unknown as IdempotencyRow | undefined;
 
-      if (existing) {
+      if (existing && Number(existing.expires_at_ms) > now) {
         const record = rowToRecord(existing);
         return record.status === 'succeeded'
           ? { state: 'completed', record }
@@ -147,7 +169,7 @@ export class SqliteIdempotencyStore implements IdempotencyStore {
       }
 
       db.prepare(
-        `INSERT INTO idempotency_keys (idem_key, status, output_json, updated_at_ms, expires_at_ms)
+        `INSERT OR REPLACE INTO idempotency_keys (idem_key, status, output_json, updated_at_ms, expires_at_ms)
          VALUES (?, 'in_progress', NULL, ?, ?)`,
       ).run(key, now, now + Math.max(1, ttlMs));
       return { state: 'acquired' };

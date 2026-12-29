@@ -1,4 +1,4 @@
-import type { LLMUsage } from '../llm/provider.js';
+import type { LLMCacheDegradation, LLMCallPhase, LLMUsage } from '../llm/provider.js';
 
 interface BaseSpan {
   traceId: string;
@@ -11,6 +11,7 @@ interface BaseSpan {
 export type TraceSpan =
   | (BaseSpan & {
       kind: 'llm_call';
+      phase?: LLMCallPhase;
       step: number;
       model: string;
       latencyMs: number;
@@ -19,6 +20,7 @@ export type TraceSpan =
       staticPrefixHash?: string;
       prefixHash?: string;
       usage?: LLMUsage;
+      cacheDegraded?: LLMCacheDegradation;
       toolCallCount: number;
     })
   | (BaseSpan & {

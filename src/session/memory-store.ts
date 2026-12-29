@@ -61,6 +61,35 @@ export class InMemorySessionStore implements SessionStore {
     applySessionRecord(state, record);
   }
 
+  /** 原子批量追加：先在副本上完成全部校验与应用，成功后一次性提交，失败零副作用。 */
+  async appendBatch(
+    userId: string,
+    sessionId: string,
+    records: readonly SessionRecord[],
+    options?: AppendOptions,
+  ): Promise<void> {
+    assertSafeId('userId', userId);
+    assertSafeId('sessionId', sessionId);
+    const key = sessionKey(userId, sessionId);
+    const existing = this.sessions.get(key);
+    const actualVersion = existing ? existing.version : 0;
+    if (options?.expectedVersion !== undefined && actualVersion !== options.expectedVersion) {
+      throw new AgentError(
+        'CONCURRENCY_CONFLICT',
+        `Session "${sessionId}" version mismatch: expected ${options.expectedVersion}, actual ${actualVersion}.`,
+        { retryable: true },
+      );
+    }
+    if (records.length === 0) return;
+    const draft = existing
+      ? cloneSessionState(existing)
+      : createEmptySessionState(userId, sessionId);
+    for (const record of records) {
+      applySessionRecord(draft, record);
+    }
+    this.sessions.set(key, draft);
+  }
+
   async loadState(userId: string, sessionId: string): Promise<SessionState | undefined> {
     assertSafeId('userId', userId);
     assertSafeId('sessionId', sessionId);

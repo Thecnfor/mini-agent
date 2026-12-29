@@ -24,7 +24,19 @@ const quintBin = path.resolve('node_modules/.bin/quint');
 const SPEC = path.resolve('spec/quint/tool_executor.qnt');
 
 type ToolKind = 'keyed_write' | 'keyed_read' | 'nonidempotent_write';
-type Behavior = 'ok' | 'timeout' | 'error' | 'ambiguous';
+type Behavior = 'ok' | 'timeout' | 'error' | 'ambiguous' | 'abort' | 'completeFail';
+
+/** 可注入 complete() 失败的幂等存储包装器（#3 故障注入）。 */
+class FaultyIdempotencyStore extends InMemoryIdempotencyStore {
+  failNextComplete = false;
+  override async complete(...args: Parameters<InMemoryIdempotencyStore['complete']>): Promise<void> {
+    if (this.failNextComplete) {
+      this.failNextComplete = false;
+      throw new Error('injected complete() failure');
+    }
+    return super.complete(...args);
+  }
+}
 
 interface ExecState {
   kind: string;
@@ -52,6 +64,7 @@ function classifyOutcome(env: ToolResultEnvelope): string {
   if (env.ok) return env.replayed ? 'replayed' : 'ok';
   if (env.errorCode === 'AMBIGUOUS_OUTCOME') {
     if (env.message?.includes('already in progress')) return 'ambiguous_busy';
+    if (env.message?.includes('could not be recorded')) return 'ambiguous_complete';
     if (env.message?.includes('timed out')) return 'ambiguous_timeout';
   }
   if (env.errorCode && env.errorCode in OUTCOME_BY_CODE) return OUTCOME_BY_CODE[env.errorCode]!;
@@ -62,7 +75,8 @@ function createExecutorDriver(seen: Set<string>) {
   let kind: ToolKind = 'keyed_write';
   let behavior: Behavior = 'ok';
   let executor!: ToolExecutor;
-  let store!: InMemoryIdempotencyStore;
+  let store!: FaultyIdempotencyStore;
+  let abortController = new AbortController();
   let attempts = 0;
   let nextSeq = 1;
   let callCount = 0;
@@ -127,6 +141,10 @@ function createExecutorDriver(seen: Set<string>) {
         attempts += 1;
         const n = nextSeq;
         nextSeq += 1;
+        if (behavior === 'abort') {
+          abortController.abort();
+          return new Promise<ToolExecutionOutput>(() => {});
+        }
         if (behavior === 'timeout') {
           return new Promise<ToolExecutionOutput>(() => {});
         }
@@ -143,19 +161,30 @@ function createExecutorDriver(seen: Set<string>) {
 
   async function perform(nextBehavior: Behavior): Promise<void> {
     behavior = nextBehavior;
+    abortController = new AbortController();
+    store.failNextComplete = nextBehavior === 'completeFail';
     const callId = `c${callCount++}`;
     const toolName = TOOL_NAMES[kind];
-    const [result] = await executor.executeBatch(
-      [
-        {
-          id: callId,
-          name: toolName,
-          rawArguments: JSON.stringify({ key: 'same-key' }),
-          parsedArguments: { key: 'same-key' },
-        },
-      ],
-      makeCtx(),
-    );
+    let result;
+    try {
+      [result] = await executor.executeBatch(
+        [
+          {
+            id: callId,
+            name: toolName,
+            rawArguments: JSON.stringify({ key: 'same-key' }),
+            parsedArguments: { key: 'same-key' },
+          },
+        ],
+        makeCtx({ signal: abortController.signal }),
+      );
+    } catch (err) {
+      if (nextBehavior === 'abort' && err instanceof Error && (err as { code?: string }).code === 'ABORTED') {
+        await refresh('aborted', -1);
+        return;
+      }
+      throw err;
+    }
     const env = result!.envelope;
     const lastOutcome = classifyOutcome(env);
     const data = env.data as { n?: number } | undefined;
@@ -183,7 +212,7 @@ function createExecutorDriver(seen: Set<string>) {
         lastReturnedOutput: -1,
         outcomes: [],
       };
-      store = new InMemoryIdempotencyStore();
+      store = new FaultyIdempotencyStore();
       executor = new ToolExecutor(new ToolRegistry().register(makeTool()).freeze(), {
         idempotencyStore: store,
         retryBaseDelayMs: 1,
@@ -213,6 +242,14 @@ function createExecutorDriver(seen: Set<string>) {
       seen.add('callAmbiguousError');
       await perform('ambiguous');
     },
+    async callAbort() {
+      seen.add('callAbort');
+      await perform('abort');
+    },
+    async callCompleteError() {
+      seen.add('callCompleteError');
+      await perform('completeFail');
+    },
     getState(): ExecState {
       return snapshot;
     },
@@ -239,9 +276,9 @@ describe('MBT：tool_executor.qnt 回放 ToolExecutor 幂等协议', () => {
     const seen = new Set<string>();
     const result = await run({
       spec: SPEC,
-      nTraces: 10,
-      maxSteps: 8,
-      maxSamples: 150,
+      nTraces: 40,
+      maxSteps: 12,
+      maxSamples: 300,
       seed: '11',
       backend: 'typescript',
       quintBin,
@@ -254,6 +291,8 @@ describe('MBT：tool_executor.qnt 回放 ToolExecutor 幂等协议', () => {
           callTimeout: {},
           callError: {},
           callAmbiguousError: {},
+          callAbort: {},
+          callCompleteError: {},
         },
         () => createExecutorDriver(seen),
       ),
@@ -273,6 +312,8 @@ describe('MBT：tool_executor.qnt 回放 ToolExecutor 幂等协议', () => {
       'callTimeout',
       'callError',
       'callAmbiguousError',
+      'callAbort',
+      'callCompleteError',
     ]) {
       expect(seen.has(required), `trace 未覆盖 ${required}`).toBe(true);
     }

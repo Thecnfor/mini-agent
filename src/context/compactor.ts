@@ -1,4 +1,5 @@
-import type { LLMProvider, LLMToolDefinition } from '../llm/provider.js';
+import { AgentError } from '../types/errors.js';
+import type { LLMCacheDegradation, LLMProvider, LLMToolDefinition, LLMUsage } from '../llm/provider.js';
 import { buildCompactionPrompt, COMPACTION_SYSTEM_PROMPT } from '../prompts/catalog.js';
 import type { CompactionRecord, MaskCheckpointRecord } from '../session/types.js';
 import type { StoredMessage, TodoItem } from '../types/messages.js';
@@ -171,6 +172,15 @@ export function buildRuleFallbackSummary(
   return lines.join('\n');
 }
 
+export interface CompactionLlmCallInfo {
+  model: string;
+  latencyMs: number;
+  finishReason: string;
+  estimatedPromptTokens: number;
+  usage?: LLMUsage;
+  cacheDegraded?: LLMCacheDegradation;
+}
+
 export interface CompactCheckInput {
   messages: readonly StoredMessage[];
   todos: readonly TodoItem[];
@@ -185,6 +195,8 @@ export interface CompactCheckInput {
   force?: boolean;
   /** 距上次模型活动的毫秒数；缺省表示不做 TTL 判定。 */
   cacheIdleMs?: number;
+  /** 可选：阶段 B 摘要调用 LLM 后的观测回调，用于写入 traceSink。 */
+  onLlmCall?: (info: CompactionLlmCallInfo) => void | Promise<void>;
 }
 
 function collectNewMaskableIds(
@@ -226,6 +238,7 @@ export async function compactIfNeeded(input: CompactCheckInput): Promise<Compact
     signal,
     force = false,
     cacheIdleMs,
+    onLlmCall,
   } = input;
 
   const activeMessages = sanitizeToolCallPairs(sliceAfterCompaction(messages, latestCompaction));
@@ -361,22 +374,30 @@ export async function compactIfNeeded(input: CompactCheckInput): Promise<Compact
         })
         .join('\n');
 
+      const compactionUserPrompt = buildCompactionPrompt({
+        previousSummary: latestCompaction?.summary,
+        transcript,
+        openTodosBlock: todoBlock || undefined,
+      });
       const resp = await llmProvider.generate({
         messages: [
           { role: 'system', content: COMPACTION_SYSTEM_PROMPT },
-          {
-            role: 'user',
-            content: buildCompactionPrompt({
-              previousSummary: latestCompaction?.summary,
-              transcript,
-              openTodosBlock: todoBlock || undefined,
-            }),
-          },
+          { role: 'user', content: compactionUserPrompt },
         ],
         tools: [],
         temperature: 0,
         maxTokens: 600,
         signal,
+      });
+
+      await onLlmCall?.({
+        model: resp.model,
+        latencyMs: resp.latencyMs,
+        finishReason: resp.finishReason,
+        estimatedPromptTokens:
+          tokenizer.countText(COMPACTION_SYSTEM_PROMPT) + tokenizer.countText(compactionUserPrompt),
+        ...(resp.usage ? { usage: resp.usage } : {}),
+        ...(resp.cacheDegraded ? { cacheDegraded: resp.cacheDegraded } : {}),
       });
 
       const trimmed = resp.content.trim();
@@ -386,7 +407,13 @@ export async function compactIfNeeded(input: CompactCheckInput): Promise<Compact
         summary = todoBlock && missingAnyTodo ? `${trimmed}\n\n${todoBlock}` : trimmed;
         strategy = 'llm';
       }
-    } catch {
+    } catch (summaryErr) {
+      // 用户中止必须透传：不降级为 rule_fallback，也不落盘压缩检查点。
+      if (signal?.aborted || (summaryErr instanceof AgentError && summaryErr.code === 'ABORTED')) {
+        throw summaryErr instanceof AgentError
+          ? summaryErr
+          : new AgentError('ABORTED', 'Compaction aborted.', { retryable: false, cause: summaryErr });
+      }
       strategy = 'rule_fallback';
     }
   }

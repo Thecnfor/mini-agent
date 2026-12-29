@@ -13,6 +13,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LIVENESS_TARGETS, SAFETY_TARGETS } from './formal-targets.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = path.join(ROOT, '.formal-out');
@@ -40,101 +41,8 @@ writeFileSync(
   }),
 );
 
-const safetyTargets = [
-  {
-    name: 'session_cas',
-    spec: 'spec/quint/session_cas.qnt',
-    invariants: ['inv_I1', 'inv_I2', 'inv_I5'],
-    maxSteps: 6,
-  },
-  {
-    name: 'session_lock',
-    spec: 'spec/quint/session_lock.qnt',
-    invariants: [
-      'inv_L1',
-      'inv_L2_completed_order',
-      'inv_L2_queue_shape',
-      'inv_L3',
-      'inv_L5',
-      'inv_L6_terminal_disjoint',
-    ],
-    maxSteps: 5,
-  },
-  {
-    name: 'tool_executor',
-    spec: 'spec/quint/tool_executor.qnt',
-    invariants: [
-      'inv_key_locked_no_success',
-      'inv_key_replay_output',
-      'inv_key_output_pointer',
-      'inv_key_nonidem_isolated',
-    ],
-    maxSteps: 6,
-  },
-  {
-    name: 'ui_interaction',
-    spec: 'spec/quint/ui_interaction.qnt',
-    invariants: ['inv_UI_overlay_valid', 'inv_UI_exit_requires_idle'],
-    maxSteps: 8,
-  },
-  {
-    name: 'ui_turn',
-    spec: 'spec/quint/ui_turn.qnt',
-    invariants: [
-      'inv_T1_single_inflight',
-      'inv_T2_fifo_started',
-      'inv_T3_started_accounting',
-      'inv_T4_prompt_accounting',
-      'inv_T5_dropped_never_revived',
-      'inv_T6_stale_never_applied',
-    ],
-    maxSteps: 10,
-  },
-  {
-    name: 'ui_switch',
-    spec: 'spec/quint/ui_switch.qnt',
-    invariants: ['inv_S1_current_from_committed_token', 'inv_S2_latest_settled_wins'],
-    maxSteps: 8,
-  },
-];
-
-const livenessTargets = [
-  {
-    name: 'session_lock_liveness',
-    spec: 'spec/quint/session_lock.qnt',
-    main: 'session_lock_liveness',
-    temporal: 'live_L1',
-    invariants: [
-      'inv_L1',
-      'inv_L2_completed_order',
-      'inv_L2_queue_shape',
-      'inv_L3',
-      'inv_L5',
-      'inv_L6_terminal_disjoint',
-    ],
-  },
-  {
-    name: 'ui_turn_liveness',
-    spec: 'spec/quint/ui_turn.qnt',
-    main: 'ui_turn_liveness',
-    temporal: 'live_T1',
-    invariants: [
-      'inv_T1_single_inflight',
-      'inv_T2_fifo_started',
-      'inv_T3_started_accounting',
-      'inv_T4_prompt_accounting',
-      'inv_T5_dropped_never_revived',
-      'inv_T6_stale_never_applied',
-    ],
-  },
-  {
-    name: 'ui_switch_liveness',
-    spec: 'spec/quint/ui_switch.qnt',
-    main: 'ui_switch_liveness',
-    temporal: 'live_S1',
-    invariants: ['inv_S1_current_from_committed_token', 'inv_S2_latest_settled_wins'],
-  },
-];
+const safetyTargets = SAFETY_TARGETS;
+const livenessTargets = LIVENESS_TARGETS;
 
 /** 变异体：每项都必须让 TLC 报 temporal counterexample（status != 0 且输出含 counterexample）。 */
 const mutants = [
@@ -190,7 +98,7 @@ let failed = false;
 
 if (!livenessOnly) {
   for (const target of safetyTargets) {
-    console.log(`\n▶ Apalache safety: quint verify ${target.spec} (max-steps=${target.maxSteps})`);
+    console.log(`\n▶ Apalache safety: quint verify ${target.spec} (max-steps=${target.apalacheMaxSteps})`);
     const verifyArgs = [
       'verify',
       target.spec,
@@ -199,7 +107,7 @@ if (!livenessOnly) {
       '--invariants',
       ...target.invariants,
       '--max-steps',
-      String(target.maxSteps),
+      String(target.apalacheMaxSteps),
       '--out-itf',
       path.join(OUT_DIR, `${target.name}.itf.json`),
     ];

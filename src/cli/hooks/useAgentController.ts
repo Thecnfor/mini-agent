@@ -109,7 +109,7 @@ export function useAgentController(opts: UseAgentControllerOptions) {
     bundleRef.current = bundle;
   }, [bundle]);
 
-  const turnGateRef = useRef<TurnGate>(new TurnGate());
+  const turnGateRef = useRef<TurnGate>(new TurnGate({ trackHistory: false }));
   const switchGateRef = useRef<LatestGate>(new LatestGate());
   const inspectionGateRef = useRef<LatestGate>(new LatestGate());
   const hubGateRef = useRef<LatestGate>(new LatestGate());

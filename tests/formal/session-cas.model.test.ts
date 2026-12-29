@@ -249,4 +249,45 @@ describe('会话存储：乐观 CAS 的模型测试', () => {
       bundle.close();
     }
   });
+
+  it('I6：appendBatch 整批原子提交，版本冲突与空批均保持零副作用（memory & sqlite）', async () => {
+    const dir = await makeTempDir();
+    const bundle = createSqliteStores(dir);
+    const mem = new InMemorySessionStore();
+    try {
+      for (const store of [mem, bundle.sessionStore]) {
+        const s0 = await store.getOrCreate('u1', 's-batch');
+        await store.appendBatch!('u1', 's-batch', [], { expectedVersion: s0.version });
+        expect((await store.loadState('u1', 's-batch'))!.version).toBe(s0.version);
+
+        await expect(
+          store.appendBatch!('u1', 's-batch', [], { expectedVersion: s0.version + 9 }),
+        ).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' });
+
+        await store.appendBatch!(
+          'u1',
+          's-batch',
+          [messageRecord('b1'), messageRecord('b2'), messageRecord('b3')],
+          { expectedVersion: s0.version },
+        );
+        const after = (await store.loadState('u1', 's-batch'))!;
+        expect(after.version).toBe(s0.version + 3);
+        expect(after.messages.map((m) => m.id)).toEqual(['b1', 'b2', 'b3']);
+
+        await expect(
+          store.appendBatch!(
+            'u1',
+            's-batch',
+            [messageRecord('bad1'), messageRecord('bad2')],
+            { expectedVersion: s0.version },
+          ),
+        ).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' });
+        const untouched = (await store.loadState('u1', 's-batch'))!;
+        expect(untouched.version).toBe(s0.version + 3);
+        expect(untouched.messages.map((m) => m.id)).toEqual(['b1', 'b2', 'b3']);
+      }
+    } finally {
+      bundle.close();
+    }
+  });
 });

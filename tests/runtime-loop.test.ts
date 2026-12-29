@@ -129,7 +129,7 @@ describe('AgentRuntime 4-step loop', () => {
     });
 
     const result = await runtime.runTurn({ userId: 'u1', sessionId: 's-cb', input: 'check Atlantis' });
-    expect(result.status).toBe('max_steps');
+    expect(result.status).toBe('circuit_breaker');
     expect(result.steps).toBe(3);
     expect(result.finalAnswer).toContain('终止');
   });

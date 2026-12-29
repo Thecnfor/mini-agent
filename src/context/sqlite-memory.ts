@@ -130,6 +130,8 @@ export class SqliteMemoryStore implements MemoryStore {
     const safeUser = assertSafeId('userId', req.userId);
     const ftsQuery = buildFtsQuery(req.query);
     if (!ftsQuery) return [];
+    const queryTokens = Array.from(new Set(tokenizeMixed(req.query)));
+    if (queryTokens.length === 0) return [];
 
     const rows = this.database
       .getDb()
@@ -140,20 +142,35 @@ export class SqliteMemoryStore implements MemoryStore {
          JOIN memories m ON m.rowid = memories_fts.rowid
          WHERE memories_fts MATCH ? AND m.user_id = ?
          ORDER BY rank ASC
-         LIMIT 5`,
+         LIMIT 20`,
       )
       .all(ftsQuery, safeUser) as unknown as MemoryMatchRow[];
 
     if (rows.length === 0) return [];
 
-    // SQLite bm25() 返回负分（越负越相关）。
-    const bestAbs = Math.max(0.0001, ...rows.map((r) => Math.abs(r.rank)));
-    return rows.slice(0, 3).map((row) => ({
+    // 分数 = 查询 token 被内容覆盖的比例（与 InMemoryMemoryStore 一致）。
+    // 不用 bm25 的绝对/相对数值：bm25 量级随语料规模变化，小语料下 top 命中会被
+    // 最小下限钳成接近 0 而永远过不了 0.45 门限，大语料下 top 命中又恒为 1.0
+    // 而让弱相关记忆混进注入。bm25 仅用于同一覆盖率下的排序先后。
+    const scored = rows
+      .map((row) => {
+        const entryTokens = new Set(tokenizeMixed(row.content));
+        let hits = 0;
+        for (const tok of queryTokens) {
+          if (entryTokens.has(tok)) hits += 1;
+        }
+        return { row, score: hits / queryTokens.length, rankAbs: Math.abs(row.rank) };
+      })
+      .filter((item) => item.score > 0);
+
+    scored.sort((a, b) => b.score - a.score || b.rankAbs - a.rankAbs);
+
+    return scored.slice(0, 3).map(({ row, score }) => ({
       id: row.id,
       content: row.content,
       source: row.source,
       timestamp: row.created_at,
-      score: Math.min(1, Number((Math.abs(row.rank) / bestAbs).toFixed(2))),
+      score: Math.min(1, Number(score.toFixed(2))),
     }));
   }
 

@@ -35,16 +35,23 @@ export const todoInputSchema = z
       ctx.addIssue({
         code: 'custom',
         path: ['title'],
-        message: 'Required when action is "add".',
+        message: 'action="add" requires "title".',
       });
     }
     if ((val.action === 'complete' || val.action === 'remove') && !val.id) {
       ctx.addIssue({
         code: 'custom',
         path: ['id'],
-        message: `Required when action is "${val.action}".`,
+        message: `action="${val.action}" requires "id" from action="list".`,
       });
     }
+  })
+  .meta({
+    examples: [
+      { action: 'list' },
+      { action: 'add', title: '提交周报', idempotencyKey: 'weekly-report-1' },
+      { action: 'complete', id: 't1' },
+    ],
   });
 
 function formatSnapshot(items: readonly TodoItem[]): string {
@@ -80,13 +87,12 @@ function resolveTodoStore(ctx: {
 export const todoTool: ToolDefinition<typeof todoInputSchema> = {
   name: 'todo',
   description:
-    'Manages the todo list scoped strictly to the current conversation session (isolated across windows/sessions). Use action="add" with title (and optional idempotencyKey to prevent duplicates on retry), action="list" to view, action="complete" with short id (e.g. "t1"), or action="remove" with short id. Every mutation returns a compact checklist snapshot.',
+    'Manage the todo list scoped strictly to this conversation session. Workflow: call action="list" first if unsure of an ID; never invent IDs. Use action="add" with title (pass idempotencyKey when retrying a write), action="complete" with the exact short id (e.g. "t1"), or action="remove" with the exact short id. Every mutation returns a compact checklist snapshot for verification.',
   inputSchema: todoInputSchema,
   sideEffect: 'write',
   idempotency: 'non_idempotent',
   idempotent: false,
   timeoutMs: 2_000,
-  maxOutputChars: 1_500,
   classifyCall(input) {
     if (input.action === 'list') {
       return { sideEffect: 'read', idempotency: 'natural' };

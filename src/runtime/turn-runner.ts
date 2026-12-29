@@ -9,7 +9,10 @@ import {
 import type { LLMProvider, LLMToolDefinition } from '../llm/provider.js';
 import { buildSynthesisPrompt } from '../prompts/catalog.js';
 import type { CompactionRecord, SessionRecord, SessionState, SessionStore } from '../session/types.js';
+import type { ToolArtifactStore } from '../tools/artifact-store.js';
 import type { ToolExecutor } from '../tools/executor.js';
+import { toModelObservation } from '../tools/observation.js';
+import { getToolResultMeta } from '../tools/protocol.js';
 import type { TraceSink } from '../trace/sinks.js';
 import type { TraceSpan } from '../trace/types.js';
 import { AgentError, isAgentError } from '../types/errors.js';
@@ -31,6 +34,7 @@ export interface TurnRunnerDeps {
   traceSink: TraceSink;
   contextEngine: ContextEngine;
   maxStepsPerTurn: number;
+  artifactStore?: ToolArtifactStore;
 }
 
 export interface TurnExecutionInput {
@@ -49,7 +53,7 @@ export interface TurnExecutionResult {
   turnId: string;
   sessionId: string;
   userId: string;
-  status: 'completed' | 'max_steps' | 'aborted' | 'error';
+  status: 'completed' | 'max_steps' | 'circuit_breaker' | 'aborted' | 'error';
   finalAnswer: string;
   steps: number;
   totalDurationMs: number;
@@ -155,6 +159,7 @@ export async function executeAgentTurn(
       ...(recalledMemories.length > 0 ? { memoryAttachments: recalledMemories } : {}),
       timestamp: new Date().toISOString(),
     };
+    const lastCacheActivityMs = Date.parse(state.updatedAt);
     state.messages.push(userMsg);
     await appendWithCas({ type: 'message', message: userMsg });
 
@@ -175,6 +180,9 @@ export async function executeAgentTurn(
       state,
       llmProvider: deps.llmProvider,
       signal: req.signal,
+      ...(Number.isFinite(lastCacheActivityMs)
+        ? { cacheIdleMs: Math.max(0, Date.now() - lastCacheActivityMs) }
+        : {}),
     });
 
     if (compactResult.maskCheckpoint) {
@@ -260,6 +268,7 @@ export async function executeAgentTurn(
         step,
         messageCount: built.messages.length,
         estimatedPromptTokens: built.estimatedPromptTokens,
+        staticPrefixHash: built.staticPrefixHash,
         prefixHash: built.prefixHash,
       });
 
@@ -279,6 +288,20 @@ export async function executeAgentTurn(
               });
             }
           : undefined,
+      });
+
+      emit({
+        type: 'llm_response',
+        traceId: req.traceId,
+        turnId: req.turnId,
+        step,
+        model: llmResponse.model,
+        latencyMs: llmResponse.latencyMs,
+        finishReason: llmResponse.finishReason,
+        staticPrefixHash: built.staticPrefixHash,
+        prefixHash: built.prefixHash,
+        toolCallCount: llmResponse.toolCalls.length,
+        ...(llmResponse.usage ? { usage: llmResponse.usage } : {}),
       });
 
       if (llmResponse.thinking) {
@@ -307,6 +330,7 @@ export async function executeAgentTurn(
         latencyMs: llmResponse.latencyMs,
         finishReason: llmResponse.finishReason,
         estimatedPromptTokens: built.estimatedPromptTokens,
+        staticPrefixHash: built.staticPrefixHash,
         prefixHash: built.prefixHash,
         ...(llmResponse.usage ? { usage: llmResponse.usage } : {}),
         toolCallCount: llmResponse.toolCalls.length,
@@ -411,6 +435,7 @@ export async function executeAgentTurn(
         getResource: <T>(key: string): T | undefined =>
           key === 'todo' ? (todoAccess.access as unknown as T) : undefined,
         todoStore: todoAccess.access,
+        ...(deps.artifactStore ? { artifactStore: deps.artifactStore } : {}),
       };
 
       let executed;
@@ -443,15 +468,16 @@ export async function executeAgentTurn(
 
       let shouldBreakLoop = false;
       for (const result of executed) {
-        let contentText = result.envelope.text;
+        let contentText = toModelObservation(result.envelope);
         let errorCode: string | undefined;
 
         if (!result.envelope.ok) {
-          errorCode = result.envelope.errorCode;
+          const code = result.envelope.errorCode ?? 'TOOL_EXECUTION_ERROR';
+          errorCode = code;
           const decision = breaker.recordFailure(
             result.toolCall.name,
             result.toolCall.rawArguments,
-            errorCode,
+            code,
           );
           if (decision.status === 'warn') {
             contentText += decision.note;
@@ -463,6 +489,9 @@ export async function executeAgentTurn(
           breaker.recordSuccess();
         }
 
+        const resultMeta = getToolResultMeta(result.envelope);
+        const artifact =
+          result.envelope.ok && resultMeta?.truncated ? resultMeta.artifact : undefined;
         const toolMsg: ToolStoredMessage = {
           id: makeRuntimeId('msg'),
           turnId: req.turnId,
@@ -474,6 +503,7 @@ export async function executeAgentTurn(
           ...(errorCode ? { errorCode } : {}),
           ...(result.envelope.ok && result.envelope.truncated ? { truncated: true } : {}),
           ...(result.replayed ? { replayed: true } : {}),
+          ...(artifact ? { artifact } : {}),
           timestamp: new Date().toISOString(),
         };
         state.messages.push(toolMsg);
@@ -489,6 +519,15 @@ export async function executeAgentTurn(
           ok: result.envelope.ok,
           durationMs: result.durationMs,
           truncated: Boolean(result.envelope.ok && result.envelope.truncated),
+          ...(result.metrics
+            ? {
+                rawTokens: result.metrics.rawTokens,
+                emittedTokens: result.metrics.emittedTokens,
+                savedTokens: result.metrics.savedTokens,
+                ...(result.metrics.truncatedBy ? { truncatedBy: result.metrics.truncatedBy } : {}),
+                ...(result.metrics.artifactId ? { artifactId: result.metrics.artifactId } : {}),
+              }
+            : {}),
           ...(result.replayed ? { replayed: true } : {}),
           ...(errorCode ? { errorCode } : {}),
           preview: contentText.replace(/\s+/g, ' ').slice(0, 140),
@@ -508,6 +547,15 @@ export async function executeAgentTurn(
           ok: result.envelope.ok,
           durationMs: result.durationMs,
           truncated: Boolean(result.envelope.ok && result.envelope.truncated),
+          ...(result.metrics
+            ? {
+                rawTokens: result.metrics.rawTokens,
+                emittedTokens: result.metrics.emittedTokens,
+                savedTokens: result.metrics.savedTokens,
+                ...(result.metrics.truncatedBy ? { truncatedBy: result.metrics.truncatedBy } : {}),
+                ...(result.metrics.artifactId ? { artifactId: result.metrics.artifactId } : {}),
+              }
+            : {}),
           ...(result.replayed ? { replayed: true } : {}),
           idempotency: result.idempotency,
           ...(result.retries > 0 ? { retries: result.retries } : {}),
@@ -563,6 +611,36 @@ export async function executeAgentTurn(
             }
           : undefined,
       });
+      emit({
+        type: 'llm_response',
+        traceId: req.traceId,
+        turnId: req.turnId,
+        step: synthStep,
+        model: synthResp.model,
+        latencyMs: synthResp.latencyMs,
+        finishReason: synthResp.finishReason,
+        staticPrefixHash: synthContext.staticPrefixHash,
+        prefixHash: synthContext.prefixHash,
+        toolCallCount: synthResp.toolCalls.length,
+        ...(synthResp.usage ? { usage: synthResp.usage } : {}),
+      });
+      await safeRecordTrace(deps.traceSink, {
+        kind: 'llm_call',
+        traceId: req.traceId,
+        turnId: req.turnId,
+        userId: req.userId,
+        sessionId: req.sessionId,
+        timestamp: new Date().toISOString(),
+        step: synthStep,
+        model: synthResp.model,
+        latencyMs: synthResp.latencyMs,
+        finishReason: synthResp.finishReason,
+        estimatedPromptTokens: synthContext.estimatedPromptTokens,
+        staticPrefixHash: synthContext.staticPrefixHash,
+        prefixHash: synthContext.prefixHash,
+        ...(synthResp.usage ? { usage: synthResp.usage } : {}),
+        toolCallCount: synthResp.toolCalls.length,
+      });
       if (synthResp.content.trim().length > 0) {
         finalAnswer = synthResp.content.trim();
       }
@@ -570,6 +648,9 @@ export async function executeAgentTurn(
       // 收尾总结失败时保留确定性兜底文案。
     }
 
+    const stopStatus: TurnExecutionResult['status'] = stoppedByCircuitBreaker
+      ? 'circuit_breaker'
+      : 'max_steps';
     const fallbackMsg: AssistantStoredMessage = {
       id: makeRuntimeId('msg'),
       turnId: req.turnId,
@@ -585,7 +666,7 @@ export async function executeAgentTurn(
       type: 'turn_end',
       traceId: req.traceId,
       turnId: req.turnId,
-      status: 'max_steps',
+      status: stopStatus,
       steps,
       totalDurationMs,
       finalAnswer,
@@ -597,7 +678,7 @@ export async function executeAgentTurn(
       userId: req.userId,
       sessionId: req.sessionId,
       timestamp: new Date().toISOString(),
-      status: 'max_steps',
+      status: stopStatus,
       steps,
       totalDurationMs,
     });
@@ -607,7 +688,7 @@ export async function executeAgentTurn(
       turnId: req.turnId,
       sessionId: req.sessionId,
       userId: req.userId,
-      status: 'max_steps',
+      status: stopStatus,
       finalAnswer,
       steps,
       totalDurationMs,

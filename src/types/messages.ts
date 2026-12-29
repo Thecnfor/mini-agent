@@ -1,4 +1,5 @@
 import type { MemorySnippet } from '../context/memory.js';
+import type { ToolResultEnvelope } from '../tools/protocol.js';
 
 export interface ToolCallRequest {
   id: string;
@@ -14,24 +15,7 @@ export interface SerializedToolCall {
   arguments: string;
 }
 
-export type ToolResultEnvelope =
-  | {
-      ok: true;
-      data: unknown;
-      text: string;
-      truncated?: boolean;
-      originalChars?: number;
-      replayed?: boolean;
-    }
-  | {
-      ok: false;
-      errorCode: string;
-      message: string;
-      retryable: boolean;
-      hint?: string;
-      replayed?: boolean;
-      text: string;
-    };
+export type { ToolResultEnvelope };
 
 export interface UserStoredMessage {
   id: string;
@@ -52,6 +36,14 @@ export interface AssistantStoredMessage {
   timestamp: string;
 }
 
+export interface ToolOutputArtifactRef {
+  id: string;
+  uri: string;
+  bytes: number;
+  lines: number;
+  elidedBytes?: number;
+}
+
 export interface ToolStoredMessage {
   id: string;
   turnId: string;
@@ -63,6 +55,8 @@ export interface ToolStoredMessage {
   errorCode?: string;
   truncated?: boolean;
   replayed?: boolean;
+  /** 截断输出的可恢复指针；TTL 裁剪后仍可引导模型按需回读。 */
+  artifact?: ToolOutputArtifactRef;
   timestamp: string;
 }
 

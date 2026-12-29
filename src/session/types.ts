@@ -169,6 +169,7 @@ export function cloneSessionState(state: SessionState): SessionState {
       ...(m.role === 'user' && m.memoryAttachments
         ? { memoryAttachments: m.memoryAttachments.map((s) => ({ ...s })) }
         : {}),
+      ...(m.role === 'tool' && m.artifact ? { artifact: { ...m.artifact } } : {}),
     })),
     todos: state.todos.map((t) => ({ ...t })),
     maskedMessageIds: [...state.maskedMessageIds],

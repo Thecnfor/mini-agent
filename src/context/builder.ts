@@ -17,8 +17,15 @@ export interface BuildContextInput {
   retainReasoningInTurn?: boolean;
 }
 
-export function formatMaskedToolOutput(toolName: string, originalChars: number): string {
-  return `[tool output masked: ${toolName}, ${originalChars} chars; relevant facts retained in assistant reply]`;
+export function formatMaskedToolOutput(
+  toolName: string,
+  originalChars: number,
+  artifactId?: string,
+): string {
+  const recovery = artifactId
+    ? `; full output remains recoverable via read_tool_output({ id: "${artifactId}", offset: 1, limit: 120 })`
+    : '';
+  return `[tool output masked: ${toolName}, ${originalChars} chars${recovery}; relevant facts retained in assistant reply]`;
 }
 
 export function sliceAfterCompaction(
@@ -121,7 +128,9 @@ export function storedToWireMessage(
       role: 'tool',
       toolCallId: msg.toolCallId,
       name: msg.toolName,
-      content: isMasked ? formatMaskedToolOutput(msg.toolName, msg.content.length) : msg.content,
+      content: isMasked
+        ? formatMaskedToolOutput(msg.toolName, msg.content.length, msg.artifact?.id)
+        : msg.content,
     };
   }
 

@@ -16,6 +16,7 @@ export type TraceSpan =
       latencyMs: number;
       finishReason: string;
       estimatedPromptTokens: number;
+      staticPrefixHash?: string;
       prefixHash?: string;
       usage?: LLMUsage;
       toolCallCount: number;
@@ -34,6 +35,11 @@ export type TraceSpan =
       ok: boolean;
       durationMs: number;
       truncated: boolean;
+      rawTokens?: number;
+      emittedTokens?: number;
+      savedTokens?: number;
+      truncatedBy?: 'bytes' | 'lines' | 'tokens';
+      artifactId?: string;
       errorCode?: string;
       replayed?: boolean;
       idempotency?: 'natural' | 'keyed' | 'non_idempotent';
@@ -48,7 +54,7 @@ export type TraceSpan =
     })
   | (BaseSpan & {
       kind: 'turn_summary';
-      status: 'completed' | 'max_steps' | 'aborted' | 'error';
+      status: 'completed' | 'max_steps' | 'circuit_breaker' | 'aborted' | 'error';
       steps: number;
       totalDurationMs: number;
     })

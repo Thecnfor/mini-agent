@@ -20,6 +20,12 @@ export interface CompactionConfig {
   keepRecentFullTurns: number;
   maskThresholdChars: number;
   mode: 'llm' | 'rule';
+  /**
+   * 前缀缓存 TTL 保护窗口：距上次模型活动不足该值时，除非逼近硬上限，
+   * 否则推迟掩码/压缩，避免改写历史前缀导致 KV-Cache 全量重算。
+   * 设为 0 关闭 TTL 保护。
+   */
+  cacheTtlMs: number;
 }
 
 export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
@@ -30,11 +36,14 @@ export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
   keepRecentFullTurns: 3,
   maskThresholdChars: 240,
   mode: 'llm',
+  cacheTtlMs: 300_000,
 };
 
 export interface CompactionResult {
   maskCheckpoint?: MaskCheckpointRecord;
   compaction?: CompactionRecord;
+  /** 因缓存仍在 TTL 内而主动推迟压缩（未修改上下文前缀）。 */
+  deferredForCache?: boolean;
 }
 
 export interface EffectiveWaterMarks {
@@ -116,7 +125,7 @@ export function maskOldObservations(
       if (msg.role === 'tool' && msg.content.length > maskThresholdChars) {
         return {
           ...msg,
-          content: formatMaskedToolOutput(msg.toolName, msg.content.length),
+          content: formatMaskedToolOutput(msg.toolName, msg.content.length, msg.artifact?.id),
         };
       }
       return msg;
@@ -174,6 +183,8 @@ export interface CompactCheckInput {
   config: CompactionConfig;
   signal?: AbortSignal;
   force?: boolean;
+  /** 距上次模型活动的毫秒数；缺省表示不做 TTL 判定。 */
+  cacheIdleMs?: number;
 }
 
 function collectNewMaskableIds(
@@ -214,6 +225,7 @@ export async function compactIfNeeded(input: CompactCheckInput): Promise<Compact
     config,
     signal,
     force = false,
+    cacheIdleMs,
   } = input;
 
   const activeMessages = sanitizeToolCallPairs(sliceAfterCompaction(messages, latestCompaction));
@@ -238,6 +250,22 @@ export async function compactIfNeeded(input: CompactCheckInput): Promise<Compact
 
   if (!force && tokensBefore <= highWaterMark) {
     return {};
+  }
+
+  // TTL-aware 保护：缓存仍热时不做无谓的前缀改写，逼近上下文硬上限才强制压缩。
+  if (
+    !force &&
+    config.cacheTtlMs > 0 &&
+    cacheIdleMs !== undefined &&
+    cacheIdleMs < config.cacheTtlMs
+  ) {
+    const emergencyThreshold = Math.min(
+      config.contextBudgetTokens,
+      Math.max(highWaterMark, Math.floor(config.contextBudgetTokens * 0.92)),
+    );
+    if (tokensBefore < emergencyThreshold) {
+      return { deferredForCache: true };
+    }
   }
 
   // 阶段 A：零 LLM 的持久化观测掩码检查点
@@ -324,7 +352,7 @@ export async function compactIfNeeded(input: CompactCheckInput): Promise<Compact
           if (m.role === 'user') return `USER: ${m.content}`;
           if (m.role === 'tool') {
             const body = combinedMaskSet.has(m.id)
-              ? formatMaskedToolOutput(m.toolName, m.content.length)
+              ? formatMaskedToolOutput(m.toolName, m.content.length, m.artifact?.id)
               : m.content.slice(0, 400);
             return `TOOL(${m.toolName}): ${body}`;
           }

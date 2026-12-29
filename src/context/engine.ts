@@ -44,6 +44,9 @@ export interface ContextInspection {
   frozenPrefixStable: boolean;
   promptVersion: string;
   promptFingerprint: string;
+  /** 跨轮/跨会话共享的静态前缀指纹（system + sorted tools）。 */
+  staticPrefixHash: string;
+  /** 当前会话轮次前缀指纹（静态前缀 + 检查点 + 首条 user 锚点）。 */
   prefixHash: string;
 }
 
@@ -59,6 +62,7 @@ export interface ContextEngineConfig {
 export interface BuiltContext {
   messages: LLMMessage[];
   estimatedPromptTokens: number;
+  staticPrefixHash: string;
   prefixHash: string;
 }
 
@@ -145,6 +149,7 @@ export class ContextEngine {
     return {
       messages,
       estimatedPromptTokens,
+      staticPrefixHash: this.staticPrefixHash,
       prefixHash,
     };
   }
@@ -154,6 +159,7 @@ export class ContextEngine {
     llmProvider: LLMProvider;
     signal?: AbortSignal;
     force?: boolean;
+    cacheIdleMs?: number;
   }): Promise<CompactionResult> {
     return compactIfNeeded({
       messages: input.state.messages,
@@ -167,6 +173,7 @@ export class ContextEngine {
       config: this.compactionConfig,
       signal: input.signal,
       force: input.force,
+      ...(input.cacheIdleMs !== undefined ? { cacheIdleMs: input.cacheIdleMs } : {}),
     });
   }
 
@@ -201,6 +208,7 @@ export class ContextEngine {
         frozenPrefixStable: toolsFrozen,
         promptVersion: this.promptVersion,
         promptFingerprint: this.promptFingerprint,
+        staticPrefixHash: this.staticPrefixHash,
         prefixHash: this.staticPrefixHash,
       };
     }
@@ -250,6 +258,7 @@ export class ContextEngine {
       frozenPrefixStable: toolsFrozen,
       promptVersion: this.promptVersion,
       promptFingerprint: this.promptFingerprint,
+      staticPrefixHash: this.staticPrefixHash,
       prefixHash: built.prefixHash,
     };
   }

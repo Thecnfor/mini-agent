@@ -7,6 +7,8 @@ import {
 import { OpenAICompatibleProvider } from '../llm/openai-provider.js';
 import { getSearchBackendLabel } from '../llm/provider-detection.js';
 import { AgentRuntime } from '../runtime/agent.js';
+import { createCodeModeTool } from '../tools/code-mode.js';
+import { readToolOutputTool } from '../tools/read-tool-output.js';
 import { createSqliteStores } from '../storage/factory.js';
 import { calculatorTool } from '../tools/calculator.js';
 import { createMemoryTool } from '../tools/memory.js';
@@ -215,6 +217,8 @@ export function createAgentBundle(config: CliRuntimeConfig): AgentBundle {
         allowedPaths: ['README.md', 'docs'],
       }),
     )
+    .register(readToolOutputTool)
+    .register(createCodeModeTool())
     .freeze();
 
   const llmProvider = new OpenAICompatibleProvider({
@@ -232,6 +236,7 @@ export function createAgentBundle(config: CliRuntimeConfig): AgentBundle {
     traceSink: stores.traceStore,
     traceReader: stores.traceStore,
     retainReasoningInTurn: 'auto',
+    dataDir: config.dataDir,
     compaction: {
       contextBudgetTokens: config.contextBudget,
       mode: 'llm',

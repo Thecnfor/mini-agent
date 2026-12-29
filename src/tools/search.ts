@@ -240,7 +240,6 @@ export function createSearchTool(config?: SearchToolConfig): ToolDefinition<type
     idempotent: true,
     untrustedOutput: true,
     timeoutMs: 12_000,
-    maxOutputChars: 2_800,
     maxAutoRetries: 1,
     async execute(input, ctx) {
       const detailed = input.detail === 'detailed';

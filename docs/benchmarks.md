@@ -18,6 +18,62 @@ RUN_BENCH_SCALE=1 RUN_LIVE_BENCH=1 pnpm bench
 
 结果默认写入 `/tmp/mini-agent-bench-*.json`，可用 `BENCH_OUT=/path/report.json` 覆盖。
 
+## 2026-12-29 实测（native ACI + TTL-aware 裁剪后）
+
+环境：`deepseek-chat`，Node.js v22.24.0，SQLite WAL 持久化，`GptTokenEstimator`。本轮实测在当前网络环境下 DeepSeek 上游 LLM 延迟 p50 约 2.28s，明显慢于 12-27 基线，因此绝对吞吐低于历史值；正确性与结构不变量均通过。
+
+### 确定性规模基准（1,000 轮 / 500k 预算）
+
+| 指标 | 数值 |
+| :--- | ---: |
+| 总轮数 | 1,000 |
+| 墙钟耗时 | 85.9 s |
+| 吞吐 | 11.64 turn/s |
+| Turn 延迟 p50 / p95 / p99 | 72.17 / 111.1 / 1,096.56 ms |
+| Prompt token p50 / max | 459,493 / 489,401 |
+| 压缩次数 | 22 |
+| 峰值 RSS / Heap | 336.5 MB / 198.2 MB |
+| 数据库体积 | 9.36 MB |
+
+### 真实 API 串行 100 轮
+
+| 指标 | 数值 |
+| :--- | ---: |
+| 总轮数 | 100 |
+| 墙钟耗时 | 348.6 s |
+| 吞吐 | 0.29 turn/s |
+| Turn 延迟 p50 / p95 / p99 | 3,188.63 / 5,140.43 / 5,423.46 ms |
+| LLM 调用 | 150 |
+| 工具调用 | 50（0 失败） |
+| Prompt / Completion tokens | 1,699,719 / 5,894 |
+| 缓存命中率 | 92.81% |
+| 持久化消息 / 待办 | 300 / 10 |
+| 磁盘重载一致性 | true |
+| 结构不变量错误 | 0 |
+| 峰值 RSS | 210.8 MB |
+| 数据库体积 | 446 KB |
+
+### 真实 API 并发：10 会话 × 10 轮
+
+| 指标 | 数值 |
+| :--- | ---: |
+| 总轮数 | 100 |
+| 墙钟耗时 | 30.1 s |
+| 吞吐 | 3.33 turn/s |
+| Turn 延迟 p50 / p95 / p99 | 2,524.55 / 5,011.04 / 6,267.94 ms |
+| LLM 调用 | 121 |
+| 工具调用 | 21（0 失败） |
+| 缓存命中率 | 90.94% |
+| 会话隔离 | 10/10 通过 |
+| 峰值 RSS | 208.0 MB |
+| 数据库体积 | 311 KB |
+
+### ACI 大输出裁剪微基准
+
+3000 行工具输出（445,892 字符 / 89,001 token）在 256k 预算下自适应裁剪为 64,000 字符 / 12,769 token，模型可见 observation 12,826 token，节省 76,232 token（85.7%）；完整原文落盘为 artifact，并附带 `[ACI next] read_tool_output(...)` 恢复指令。
+
+---
+
 ## 2026-12-27 实测（第三轮审计修复后）
 
 环境：`deepseek-chat`，Node.js v26.13.1，SQLite WAL 持久化（Schema v2，含 `idx_trace_spans_user_session`），`GptTokenEstimator`。

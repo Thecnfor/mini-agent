@@ -166,7 +166,6 @@ export function createWeatherTool(config?: WeatherToolConfig): ToolDefinition<ty
     idempotency: 'natural',
     idempotent: true,
     timeoutMs: 10_000,
-    maxOutputChars: 800,
     maxAutoRetries: 1,
     async execute(input, ctx) {
       const location = await geocodeCity(input.city, fetchFn, ctx.signal);

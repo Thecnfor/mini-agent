@@ -1,7 +1,7 @@
 # 不变量与场景注册表（Invariant Registry）
 
 本表是形式化测试不变量/场景的**唯一真源**。ID 格式 `<DOMAIN>-<SHORT>`；L1 模型谓词为
-`spec/quint/*.qnt` 中的 `inv_*` 与 `run *Test` 名称；L0 测试标题包含 `SHORT` ID。
+`spec/quint/*.qnt` 中的 `inv_*`、`run *Test` 与 `temporal live_*` 名称；L0 测试标题包含 `SHORT` ID。
 `pnpm formal:registry` 会机械校验本表 ↔ spec ↔ vitest 标题的双向一致性。
 
 | ID | 语义 | 谓词名（Quint） | 模型文件 | vitest 用例 | 实现断言点 |
@@ -17,6 +17,7 @@
 | LOCK-L4 | 多会话隔离：不同 (userId, sessionId) 互不阻塞（单键模型不覆盖，L0 属性测试覆盖） | — | —（L0：单键模型不建模多会话） | `tests/formal/session-lock.model.test.ts` | `keyOf(userId, sessionId)` 的槽位隔离 |
 | LOCK-L5 | 收尾：所有请求 settle 后 `isBusy == false`、队列为空且可重新获取锁 | `inv_L5`, `fifoOrderTest`, `rejectBusyTest` | `spec/quint/session_lock.qnt` | `tests/formal/session-lock.model.test.ts`, `tests/refinement/session_lock.mbt.test.ts` | `run` 的 `finally` 中 `activeCount` 递减与 `slots.delete` |
 | LOCK-L6 | 中止语义：排队中止 -> ABORTED 并移出队列；运行中止 -> 释放锁并按 FIFO 交接；终态两两互斥 | `inv_L6_terminal_disjoint`, `abortQueuedTest`, `abortRunningTest`, `abortRunningRejectTest` | `spec/quint/session_lock.qnt` | `tests/formal/session-lock.model.test.ts`, `tests/refinement/session_lock.mbt.test.ts` | `waitForPreviousOrAbort`、`abort()` 的 `activeController.abort` |
+| LOCK-LIV1 | 活性/公平性：`WF_vars(service)`（`complete` 或 `abortRunning` 持续可用则最终发生）下，每个已请求 handle 最终进入 `completed` / `rejected` / `aborted` 之一（TLC 有界实例 `HANDLES={0,1,2}`） | `live_L1` | `spec/quint/session_lock.qnt` | `tests/formal/liveness-specs.test.ts`, `tests/refinement/session_lock.mbt.test.ts` | `SessionLockManager` 队列交接与 `abort`/`finally` 路径；对应 `quint verify --backend tlc` |
 | EXEC-A1 | 屏障因果：随机读写混合批次结果 == 严格顺序执行参考模型 | — | —（L0：调度顺序性质，纯 DB 行为） | `tests/formal/aci-executor.model.test.ts` | `src/tools/executor.ts` `executeBatch` 的 read 并发 / write 屏障 |
 | EXEC-A2 | 结果保序：返回数组下标与输入 toolCalls 一一对应 | — | —（L0） | `tests/formal/aci-executor.model.test.ts` | `executeBatch` 的 `results[item.index]` 写入 |
 | EXEC-A3 | 幂等状态机：claim/complete/release/get 与参考状态机一致，keyOutput 指针与最近成功执行一致 | `inv_key_output_pointer` | `spec/quint/tool_executor.qnt` | `tests/formal/aci-executor.model.test.ts`, `tests/refinement/tool_executor.mbt.test.ts` | `src/tools/idempotency.ts` 的 `claim/complete/release/get`（内存与 SQLite） |
@@ -61,6 +62,8 @@
 | UI-T6 | 过期事件不落地：旧 requestId / 已中止请求的 delta 事件永不写入当前轮次 | `inv_T6_stale_never_applied`, `staleChunkIgnoredTest` | `spec/quint/ui_turn.qnt` | `tests/formal/ui-turn-protocol.invariants.test.ts`, `tests/refinement/ui_turn.mbt.test.ts` | `TurnGate.acceptsEvent` 与 `useAgentController` `onEvent` 首行门控 |
 | UI-S1 | 会话切换 token 记账：current 只来自最近一次提交 token，token 严格递增 | `inv_S1_current_from_committed_token`, `latestWinsTest`, `staleAfterLatestTest` | `spec/quint/ui_switch.qnt` | `tests/formal/ui-switch.invariants.test.ts`, `tests/refinement/ui_switch.mbt.test.ts` | `LatestGate.issue/isCurrent` 与 `useAgentController` 的 `switchGateRef`/`inspectionGateRef`/`hubGateRef` |
 | UI-S2 | latest-wins：任意回包顺序下只有最新 token 生效，旧回包永不覆盖新状态 | `inv_S2_latest_settled_wins`, `staleBeforeLatestTest` | `spec/quint/ui_switch.qnt` | `tests/formal/ui-switch.invariants.test.ts`, `tests/refinement/ui_switch.mbt.test.ts` | `LatestGate.isCurrent` 与 `switchSession`/`refreshInspectionData`/`openSessionHub` 提交点 |
+| TURN-LIV1 | 活性/公平性：`WF_vars(finish)`（正常/中止 × 空闲/排空收尾持续可用则最终发生）下，每个已提交 prompt 最终进入 `completed` / `abortedPrompts` / `steered` / `dropped` 之一，不会永久卡在 queue 或 active（TLC 有界实例 `MAX_PROMPTS=2`） | `live_T1` | `spec/quint/ui_turn.qnt` | `tests/formal/liveness-specs.test.ts`, `tests/refinement/ui_turn.mbt.test.ts` | `TurnGate.submit/abort/steer/finish` 的队列排空与 `useAgentController.runOneTurn`；对应 `quint verify --backend tlc` |
+| SWITCH-LIV1 | 活性/公平性：`WF_vars(complete)`（latest 或 stale 完成持续可用则最终发生）下，每个已发放 token 最终离开 `pending`，且最新待完成 token 最终提交（`lastCommittedToken == nextToken`）（TLC 有界实例 `MAX_TOKEN=2`） | `live_S1` | `spec/quint/ui_switch.qnt` | `tests/formal/liveness-specs.test.ts`, `tests/refinement/ui_switch.mbt.test.ts` | `LatestGate.issue/isCurrent` 与 `switchSession`/`refreshInspectionData`/`openSessionHub`；对应 `quint verify --backend tlc` |
 | UI-R1 | 渲染几何与健壮性：StatusHud 随机 props/宽度下不抛异常、非空、行宽不超过终端宽度 | — | —（L0：ink-testing-library 渲染约束） | `tests/formal/ui-render.invariants.test.ts` | `src/cli/components/StatusHud.tsx` |
 | UI-R2 | 渲染状态切换：exitArmed false→true→false 旧状态文本无残留，提示互斥 | — | —（L0：ink-testing-library 状态切换） | `tests/formal/ui-render.invariants.test.ts` | StatusHud `exitArmed` 分支 |
 | UI-R3 | 面板渲染互斥：SlashPalette 空列表返回空；非空时选中游标至多一行且命令/行宽受约束 | — | —（L0：ink-testing-library 面板渲染） | `tests/formal/ui-render.invariants.test.ts` | `src/cli/components/SlashPalette.tsx` |

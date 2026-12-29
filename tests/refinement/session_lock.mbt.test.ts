@@ -211,15 +211,25 @@ function makeLockDriver(seen: Set<string>) {
   );
 }
 
+/** Quint 的 import 模块会给状态变量加 `<main>::<core>::` 前缀；兼容未加前缀与带前缀两种形态。 */
+function field(r: Record<string, unknown>, name: string): unknown {
+  if (name in r) return r[name];
+  const suffix = `::${name}`;
+  for (const [key, value] of Object.entries(r)) {
+    if (key.endsWith(suffix)) return value;
+  }
+  return undefined;
+}
+
 function deserializeState(raw: unknown): LockState {
   const r = raw as Record<string, unknown>;
   return {
-    mode: String(r.mode),
-    busy: Boolean(r.busy),
-    requested: toNums(r.requested),
-    completed: toNums(r.completed),
-    rejected: toNums(r.rejected),
-    aborted: toNums(r.aborted),
+    mode: String(field(r, 'mode')),
+    busy: Boolean(field(r, 'busy')),
+    requested: toNums(field(r, 'requested')),
+    completed: toNums(field(r, 'completed')),
+    rejected: toNums(field(r, 'rejected')),
+    aborted: toNums(field(r, 'aborted')),
   };
 }
 

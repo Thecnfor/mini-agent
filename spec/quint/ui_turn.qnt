@@ -26,7 +26,11 @@
  *   fifoDrainTest                 队列按 FIFO 逐个自动排空
  *   steeringTest                  引导消息按 FIFO 注入当前轮次
  */
-module ui_turn {
+module ui_turn_core {
+  /// 有限边界由实例化方给出：安全/MBT 实例保持足够大，TLC 活性实例用小边界。
+  const MAX_PROMPTS: int
+  const MAX_EVENTS: int
+
   pure def members(xs: List[int]): Set[int] =
     xs.foldl(Set(), (acc, x) => acc.union(Set(x)))
 
@@ -71,6 +75,7 @@ module ui_turn {
 
   action submitIdle = all {
     activeId == 0,
+    nextPrompt < MAX_PROMPTS,
     nextReqId' = nextReqId + 1,
     nextPrompt' = nextPrompt + 1,
     activeId' = nextReqId + 1,
@@ -91,6 +96,7 @@ module ui_turn {
 
   action submitBusy = all {
     activeId != 0,
+    nextPrompt < MAX_PROMPTS,
     nextReqId' = nextReqId,
     nextPrompt' = nextPrompt + 1,
     activeId' = activeId,
@@ -113,6 +119,7 @@ module ui_turn {
     activeId != 0,
     abortedActive == false,
     rid == activeId,
+    acceptedEvents < MAX_EVENTS,
     nextReqId' = nextReqId,
     nextPrompt' = nextPrompt,
     activeId' = activeId,
@@ -134,6 +141,7 @@ module ui_turn {
   /// 任何不属于当前活跃请求的事件：不改变 UI 状态（模型里应用于 UI 的 appliedStale 恒为 0）
   action staleDelta(rid) = all {
     (activeId != 0 and abortedActive == false and rid == activeId) == false,
+    staleAttempts < MAX_EVENTS,
     nextReqId' = nextReqId,
     nextPrompt' = nextPrompt,
     activeId' = activeId,
@@ -283,7 +291,8 @@ module ui_turn {
     appliedStale' = appliedStale,
   }
 
-  action step = {
+  /// rid 抽样域保持原安全/MBT 模型的 0..8；活性实例中 delta 由 MAX_EVENTS 守卫约束。
+  action stepCore = {
     nondet rid = 0.to(8).oneOf()
     any {
       submitIdle,
@@ -324,6 +333,21 @@ module ui_turn {
   }
 
   val inv_T6_stale_never_applied = appliedStale == 0
+
+
+  /// 收尾动作的联合抽象：正常/中止 × 空闲/排空（活性公平性约束对象）
+  action finish = any {
+    finishOkIdle,
+    finishOkDrain,
+    finishAbortedIdle,
+    finishAbortedDrain,
+  }
+}
+
+module ui_turn {
+  import ui_turn_core(MAX_PROMPTS = 16, MAX_EVENTS = 32).*
+
+  action step = stepCore
 
   run doubleSubmitQueuesTest = init
     .then(submitIdle)
@@ -573,4 +597,53 @@ module ui_turn {
       staleAttempts' = staleAttempts,
       appliedStale' = appliedStale,
     })
+}
+
+
+/**
+ * 活性（liveness / fairness）：quint verify --backend tlc 编译为 TLA+ 后由 TLC 检查。
+ *
+ * TURN-LIV1：在 WF_vars(finish) 下，每个已提交 prompt 最终进入
+ * completed / abortedPrompts / steered / dropped 之一（不会永久卡在 queue 或 active）。
+ * 小边界：最多 2 条 prompt；事件计数边界为 0（事件与本活性无关，避免无界计数破坏有限状态空间）；
+ * stutter 避免终态被 -deadlock 误判。
+ */
+module ui_turn_liveness {
+  import ui_turn_core(MAX_PROMPTS = 2, MAX_EVENTS = 0).*
+
+  val vars = (nextReqId, nextPrompt, activeId, activePrompt, abortedActive, queue, started,
+              completed, abortedPrompts, steered, dropped, submitted, liveOwner,
+              acceptedEvents, staleAttempts, appliedStale)
+
+  action stutter = all {
+    nextReqId' = nextReqId,
+    nextPrompt' = nextPrompt,
+    activeId' = activeId,
+    activePrompt' = activePrompt,
+    abortedActive' = abortedActive,
+    queue' = queue,
+    started' = started,
+    completed' = completed,
+    abortedPrompts' = abortedPrompts,
+    steered' = steered,
+    dropped' = dropped,
+    submitted' = submitted,
+    liveOwner' = liveOwner,
+    acceptedEvents' = acceptedEvents,
+    staleAttempts' = staleAttempts,
+    appliedStale' = appliedStale,
+  }
+
+  action step = any {
+    stepCore,
+    stutter,
+  }
+
+  temporal live_T1 =
+    finish.weakFair(vars) implies
+      1.to(MAX_PROMPTS).forall(p =>
+        (p.in(members(submitted))) leadsTo
+          (p.in(members(completed)) or p.in(members(abortedPrompts))
+           or p.in(members(steered)) or p.in(members(dropped)))
+      )
 }

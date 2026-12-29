@@ -88,19 +88,29 @@ function makeDriver(seen: Set<string>) {
   );
 }
 
+/** Quint 的 import 模块会给状态变量加 `<main>::<core>::` 前缀；兼容未加前缀与带前缀两种形态。 */
+function field(r: Record<string, unknown>, name: string): unknown {
+  if (name in r) return r[name];
+  const suffix = `::${name}`;
+  for (const [key, value] of Object.entries(r)) {
+    if (key.endsWith(suffix)) return value;
+  }
+  return undefined;
+}
+
 function deserializeState(raw: unknown): SwitchState {
   const r = raw as Record<string, unknown>;
-  const pendingRaw = r.pending;
+  const pendingRaw = field(r, 'pending');
   let pending: number[] = [];
   if (Array.isArray(pendingRaw)) pending = pendingRaw.map((x) => Number(x)).sort((a, b) => a - b);
   else if (pendingRaw instanceof Set) pending = [...pendingRaw].map((x) => Number(x)).sort((a, b) => a - b);
   return {
-    nextToken: Number(r.nextToken),
-    current: Number(r.current),
-    lastCommittedToken: Number(r.lastCommittedToken),
+    nextToken: Number(field(r, 'nextToken')),
+    current: Number(field(r, 'current')),
+    lastCommittedToken: Number(field(r, 'lastCommittedToken')),
     pending,
-    acceptedCompletions: Number(r.acceptedCompletions),
-    staleCompletions: Number(r.staleCompletions),
+    acceptedCompletions: Number(field(r, 'acceptedCompletions')),
+    staleCompletions: Number(field(r, 'staleCompletions')),
   };
 }
 

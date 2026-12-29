@@ -2,9 +2,9 @@
  * 机械校验 docs/formal/invariant-registry.md ↔ spec/quint/*.qnt ↔ vitest 标题 的一致性。
  *
  * 校验项：
- *   1. ID 唯一，格式 <DOMAIN>-<SHORT>（DOMAIN ∈ CAS/LOCK/EXEC/CTX/MEM/UI）
- *   2. 登记的模型文件存在；谓词名必须是该 spec 中真实定义的 inv_* / *Test
- *   3. 每个 spec 中的 inv_* 与 *Test 都必须被注册表收录（双向完整）
+ *   1. ID 唯一，格式 <DOMAIN>-<SHORT>（DOMAIN ∈ CAS/LOCK/EXEC/CTX/MEM/UI/TURN/SWITCH）
+ *   2. 登记的模型文件存在；谓词名必须是该 spec 中真实定义的 inv_* / *Test / temporal live_*
+ *   3. 每个 spec 中的 inv_*、*Test 与 temporal live_* 都必须被注册表收录（双向完整）
  *   4. 登记的回放测试文件引用其模型文件；至少一个 L0 测试标题包含 SHORT ID
  *   5. 列出的 vitest 文件都必须存在
  *
@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REGISTRY = path.join(ROOT, 'docs/formal/invariant-registry.md');
 const SPEC_DIR = path.join(ROOT, 'spec/quint');
-const DOMAINS = new Set(['CAS', 'LOCK', 'EXEC', 'CTX', 'MEM', 'UI']);
+const DOMAINS = new Set(['CAS', 'LOCK', 'EXEC', 'CTX', 'MEM', 'UI', 'TURN', 'SWITCH']);
 
 interface Row {
   line: number;
@@ -73,6 +73,7 @@ function specDefinitions(specPath: string): Set<string> {
   const defs = new Set<string>();
   for (const match of content.matchAll(/^\s*val\s+(inv_[A-Za-z0-9_]+)\b/gm)) defs.add(match[1]!);
   for (const match of content.matchAll(/^\s*run\s+([A-Za-z0-9_]+Test)\b/gm)) defs.add(match[1]!);
+  for (const match of content.matchAll(/^\s*temporal\s+(live_[A-Za-z0-9_]+)\b/gm)) defs.add(match[1]!);
   return defs;
 }
 

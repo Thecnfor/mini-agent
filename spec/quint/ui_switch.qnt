@@ -16,9 +16,12 @@
  *   staleAfterLatestTest                 最新结果落地后迟到的旧回包不能覆盖
  *   staleBeforeLatestTest                旧回包先到也不能让 current 指向旧目标
  */
-module ui_switch {
-  pure val SESSIONS = Set(1, 2, 3)
-  pure val TOKENS = 0.to(8)
+module ui_switch_core {
+  /// SESSIONS/MAX_TOKEN 由实例化方给出：安全模型保持原边界，TLC 活性模型用小边界。
+  const SESSIONS: Set[int]
+  const MAX_TOKEN: int
+
+  pure val TOKENS = 0.to(MAX_TOKEN)
 
   var nextToken: int
   var current: int
@@ -40,6 +43,7 @@ module ui_switch {
 
   action startSwitch(target) = all {
     SESSIONS.contains(target),
+    nextToken < MAX_TOKEN,
     nextToken' = nextToken + 1,
     current' = current,
     lastCommittedToken' = lastCommittedToken,
@@ -73,7 +77,7 @@ module ui_switch {
     staleCompletions' = staleCompletions + 1,
   }
 
-  action step = {
+  action stepCore = {
     nondet target = SESSIONS.oneOf()
     nondet tok = TOKENS.oneOf()
     any {
@@ -91,6 +95,22 @@ module ui_switch {
       lastCommittedToken == nextToken
     else
       true
+
+
+  /// 完成动作的联合抽象：latest 与 stale 回包的收尾（活性公平性约束对象）
+  action complete = {
+    nondet tok = TOKENS.oneOf()
+    any {
+      completeLatest(tok),
+      completeStale(tok),
+    }
+  }
+}
+
+module ui_switch {
+  import ui_switch_core(SESSIONS = Set(1, 2, 3), MAX_TOKEN = 8).*
+
+  action step = stepCore
 
   run latestWinsTest = init
     .then(startSwitch(1))
@@ -175,4 +195,43 @@ module ui_switch {
       acceptedCompletions' = acceptedCompletions,
       staleCompletions' = staleCompletions,
     })
+}
+
+
+/**
+ * 活性（liveness / fairness）：quint verify --backend tlc 编译为 TLA+ 后由 TLC 检查。
+ *
+ * SWITCH-LIV1：
+ *   (a) 在 WF_vars(complete) 下，每个已发放 token 最终离开 pending（latest 或 stale 回包均算完成）；
+ *   (b) 在 WF_vars(complete) 下，最新的待完成 token 最终被提交（lastCommittedToken == nextToken）。
+ * 小边界：2 个会话、最多 2 次切换；stutter 避免终态被 -deadlock 误判。
+ */
+module ui_switch_liveness {
+  import ui_switch_core(SESSIONS = Set(1, 2), MAX_TOKEN = 2).*
+
+  val vars = (nextToken, current, lastCommittedToken, pending, targets, acceptedCompletions, staleCompletions)
+
+  action stutter = all {
+    nextToken' = nextToken,
+    current' = current,
+    lastCommittedToken' = lastCommittedToken,
+    pending' = pending,
+    targets' = targets,
+    acceptedCompletions' = acceptedCompletions,
+    staleCompletions' = staleCompletions,
+  }
+
+  action step = any {
+    stepCore,
+    stutter,
+  }
+
+  temporal live_S1 =
+    complete.weakFair(vars) implies
+      (TOKENS.forall(t =>
+         (pending.contains(t)) leadsTo (pending.contains(t) == false)
+       )
+       and
+       ((nextToken > 0 and pending.contains(nextToken)) leadsTo
+          (lastCommittedToken == nextToken)))
 }

@@ -19,10 +19,11 @@
  *   inv_L6_terminal_disjoint    终态互斥：completed / rejected / aborted 两两不相交，且都 ⊆ requested
  *   （L4 多会话隔离由 L0 属性测试覆盖，单键模型不建模）
  */
-module session_lock {
+module session_lock_core {
   /// 16 个一次性请求句柄：远大于单条 trace 的最大步数，避免提前耗尽句柄导致
   /// 模拟器按「更长的 trace 更优」筛选时丢弃包含 requestRejected / abortQueued 的短路径。
-  pure val HANDLES = 0.to(15)
+  /// 请求句柄集合由实例化方给出：安全模型用 0..15，TLC 活性模型用小边界。
+  const HANDLES: Set[int]
   pure val MODES = Set("queue", "reject")
 
   var mode: str
@@ -142,7 +143,7 @@ module session_lock {
     mode' = mode,
   }
 
-  action step = {
+  action stepCore = {
     nondet h = HANDLES.oneOf()
     any {
       requestFree(h),
@@ -199,6 +200,23 @@ module session_lock {
           .exclude(members(aborted))
           .exclude(if (busy) Set(holder) else Set()),
       )
+
+
+  /// 推进锁的“服务动作”：完成当前持有者或中止当前持有者（活性公平性约束的对象）
+  action service = {
+    nondet h = HANDLES.oneOf()
+    any {
+      complete(h),
+      abortRunning(h),
+    }
+  }
+}
+
+module session_lock {
+  import session_lock_core(HANDLES = 0.to(15)).*
+
+  /// 顶层 step 必须是 any { ... } 形式；包装 core 的 stepCore 保持原有 trace 动作名。
+  action step = stepCore
 
   run fifoOrderTest = initWith("queue")
     .then(requestFree(0))
@@ -290,4 +308,41 @@ module session_lock {
       mode' = mode, busy' = busy, holder' = holder, queue' = queue,
       requested' = requested, completed' = completed, rejected' = rejected, aborted' = aborted,
     })
+}
+
+
+/**
+ * 活性（liveness / fairness）：quint verify --backend tlc 将本模块编译为 TLA+，由 TLC 检查。
+ *
+ * LOCK-LIV1：在 WF_vars(service)（complete 或 abortRunning 持续可用则最终发生）下，
+ * 每个已请求的 handle 最终进入 completed / rejected / aborted 之一。
+ * 小边界 HANDLES = {0,1,2} 使 TLC 状态空间有限；stutter 避免 -deadlock 把终态误判为死锁。
+ */
+module session_lock_liveness {
+  import session_lock_core(HANDLES = Set(0, 1, 2)).*
+
+  val vars = (mode, busy, holder, queue, requested, completed, rejected, aborted)
+
+  action stutter = all {
+    mode' = mode,
+    busy' = busy,
+    holder' = holder,
+    queue' = queue,
+    requested' = requested,
+    completed' = completed,
+    rejected' = rejected,
+    aborted' = aborted,
+  }
+
+  action step = any {
+    stepCore,
+    stutter,
+  }
+
+  temporal live_L1 =
+    service.weakFair(vars) implies
+      HANDLES.forall(h =>
+        (h.in(members(requested))) leadsTo
+          (h.in(members(completed)) or h.in(members(rejected)) or h.in(members(aborted)))
+      )
 }

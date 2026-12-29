@@ -34,7 +34,8 @@
     "formal:run": "quint run spec/quint/session_cas.qnt --backend typescript --max-steps 12 --max-samples 500 --invariants 'inv_I1 and inv_I2 and inv_I5' && quint run spec/quint/session_lock.qnt --backend typescript --max-steps 8 --max-samples 500 --invariants 'inv_L1 and inv_L2_completed_order and inv_L2_queue_shape and inv_L3 and inv_L5 and inv_L6_terminal_disjoint' && quint run spec/quint/tool_executor.qnt --backend typescript --max-steps 10 --max-samples 500 --invariants 'inv_key_locked_no_success and inv_key_replay_output and inv_key_output_pointer and inv_key_nonidem_isolated' && quint run spec/quint/ui_interaction.qnt --backend typescript --max-steps 8 --max-samples 300 --invariants 'inv_UI_overlay_valid and inv_UI_exit_requires_idle' && quint run spec/quint/ui_turn.qnt --backend typescript --max-steps 10 --max-samples 400 --invariants 'inv_T1_single_inflight and inv_T2_fifo_started and inv_T3_started_accounting and inv_T4_prompt_accounting and inv_T5_dropped_never_revived and inv_T6_stale_never_applied' && quint run spec/quint/ui_switch.qnt --backend typescript --max-steps 8 --max-samples 400 --invariants 'inv_S1_current_from_committed_token and inv_S2_latest_settled_wins'",
     "formal:replay": "vitest run tests/refinement",
     "formal:verify": "tsx scripts/formal-verify.ts",
-    "formal:check": "pnpm formal:registry && pnpm formal:typecheck && pnpm formal:test && pnpm formal:run && pnpm formal:replay && pnpm formal:l0"
+    "formal:check": "pnpm formal:registry && pnpm formal:typecheck && pnpm formal:test && pnpm formal:run && pnpm formal:replay && pnpm formal:l0",
+    "formal:liveness": "tsx scripts/formal-verify.ts --liveness-only"
   },
   "dependencies": {
     "@ink-tools/ink-mouse": "^2.1.0",

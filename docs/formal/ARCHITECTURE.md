@@ -17,8 +17,8 @@
 | 层 | 位置 | 用途 | 工具（均为成熟库，不自造轮子） |
 |---|---|---|---|
 | **L0** 属性/回归测试 | `tests/formal/` | 纯函数与结构不变量：compaction、prefixHash、输出截断、召回打分、幂等存储状态机、调度因果、ABORT/CAS 边界；前端：`interaction.ts` 可辨识联合决策属性、`TurnGate`/`LatestGate` 异步乱序、XState 图路径、Ink 渲染与几何不变量 | `vitest` + `fast-check`（5.0.1）+ `@xstate/graph`（3.0.4）+ `ink-testing-library`（4.0.0） |
-| **L1** Quint 模型 + 回放 | `spec/quint/*.qnt` + `tests/refinement/` | 状态机安全不变量与场景 trace：后端 `session_cas`、`session_lock`、`tool_executor`；前端 `ui_interaction`、`ui_turn`、`ui_switch`。模拟用 `quint run --mbt` 生成 trace，`@firfi/quint-connect`（官方 quint-connect 的 TS 实现）驱动真实实现逐步比对状态；`inv_*`/`*Test` 亦可用 Apalache 做有界/符号模型检验 | `@informalsystems/quint`（0.35.1）+ `@firfi/quint-connect`（2.1.1，依赖 `effect` 3.x）；`quint verify` → Apalache（需 JDK 17+） |
-| **L2** TLA+ 例外通道 | `spec/tla/`（当前为空） | 仅在需要 liveness/fairness（如最终被唤醒、无饥饿）或 Apalache 不支持所需特性时手写；**同一语义不得在 Quint 与 TLA+ 并行维护两份** | TLC / Apalache |
+| **L1** Quint 模型 + 回放 | `spec/quint/*.qnt` + `tests/refinement/` | 状态机安全不变量与场景 trace：后端 `session_cas`、`session_lock`、`tool_executor`；前端 `ui_interaction`、`ui_turn`、`ui_switch`。模拟用 `quint run --mbt` 生成 trace，`@firfi/quint-connect`（官方 quint-connect 的 TS 实现）驱动真实实现逐步比对状态；`inv_*`/`*Test` 亦可用 Apalache 做有界/符号模型检验 | `@informalsystems/quint`（0.35.1）+ `@firfi/quint-connect`（2.1.1，依赖 `effect` 3.x）；`quint verify` → Apalache（需 JDK 21） |
+| **L2** TLA+ 活性/公平性（Quint 单一真源） | `spec/quint/*.qnt` 内同一文件的 `*_liveness` 模块 | 用 Quint 0.35.1 原生 temporal 运算符（`leadsTo`、`weakFair`）写 `temporal live_*`，由 `quint verify --backend tlc` 编译为 TLA+ 后交给 TLC 检查 liveness/fairness；**不手写第二份 `spec/tla/*.tla` 状态机**，避免 Quint/TLA+ 双维护 | `@informalsystems/quint` 的 TLC backend（Apalache 0.62.4 分发内嵌 TLC）+ JDK 21 |
 
 ### 2.1 前端形式化四层（Ink/React 终端 TUI 适配）
 
@@ -42,7 +42,32 @@
    在 L0 决策属性中覆盖，不引入 axe-core。
 
 判断规则：能用 L0 覆盖的纯函数不进模型；协议/并发/幂等状态机进 L1；
-L1 表达不了 temporally 性质时才升级到 L2，并在本文件记录原因。
+需要活性/公平性（最终到达终态、无饥饿、latest-wins 最终落地）时在 L1 同一份 Quint
+规格中增加参数化 `*_liveness` 模块（L2），交给 TLC 检查；仍不手写第二份 TLA+。
+
+### 2.2 前后端 TLA+ 活性/公平性（L2，Quint → TLA+ → TLC）
+
+- **单一真源**：`session_lock.qnt`、`ui_turn.qnt`、`ui_switch.qnt` 均拆成同一文件内的三个模块：
+  1. `<name>_core`：带 `const` 参数的状态变量、动作、安全不变量与 `run *Test`；
+  2. `<name>`（与文件名同名）：安全/MBT 主模块，`import <name>_core(原边界).*`，`action step = stepCore`；
+  3. `<name>_liveness`：小边界实例化 core，加 `action stutter`（避免 TLC `-deadlock` 把终态判为死锁）
+     与 `temporal live_*`，`action step = any { stepCore, stutter }`。
+- **弱公平性（weak fairness）**：
+  - `LOCK-LIV1`：`service.weakFair(vars)`（`complete` 或 `abortRunning` 持续可用则最终发生）下，
+    每个已请求 handle 最终进入 `completed ∪ rejected ∪ aborted`（TLC 实例 `HANDLES = Set(0,1,2)`）；
+  - `TURN-LIV1`：`finish.weakFair(vars)`（正常/中止 × 空闲/排空四种收尾）下，每个已提交 prompt
+    最终进入 `completed ∪ abortedPrompts ∪ steered ∪ dropped`（TLC 实例 `MAX_PROMPTS=2, MAX_EVENTS=0`）；
+  - `SWITCH-LIV1`：`complete.weakFair(vars)`（`completeLatest` 或 `completeStale`）下，每个已发放 token
+    最终离开 `pending`，且最新待完成 token 最终提交（`lastCommittedToken == nextToken`；
+    TLC 实例 `SESSIONS=Set(1,2), MAX_TOKEN=2`）。
+- **为什么用小边界 liveness 实例**：TLC 显式枚举完整状态空间；`ui_turn` 的 `nextPrompt/nextReqId`、
+  `ui_switch` 的 `nextToken`、事件计数 `acceptedEvents/staleAttempts` 若不加界会产生无限状态空间。
+  core 内通过 `MAX_PROMPTS` / `MAX_EVENTS` / `MAX_TOKEN` 的 guard 加界，安全/MBT 实例边界足够大
+  （`MAX_PROMPTS=16, MAX_EVENTS=32, MAX_TOKEN=8`），liveness 实例取最小能覆盖队列并发的边界。
+- **变异反例自检**：`scripts/formal-verify.ts` 对三个活性模型自动生成变异体——去掉锁/切换的
+  `weakFair` 约束，或从 `ui_turn` 的 `finish` 联合动作中移除 `finishOkDrain`——要求 TLC 必须报
+  temporal counterexample；若变异体“存活”（仍通过）则 CI 失败，防止活性定义退化成永真。
+- **JDK**：Apalache 0.62.4 与 TLC backend 需要 Java 21；本地运行需设置 `JAVA_HOME` 指向 JDK 21。
 
 ## 3. 目录结构
 
@@ -55,12 +80,12 @@ src/cli/state/
 spec/
   quint/
     session_cas.qnt            # 会话存储乐观 CAS
-    session_lock.qnt           # SessionLockManager（queue / reject）
+    session_lock.qnt           # 参数化 core + 安全实例 + liveness 实例（LOCK-LIV1）
     tool_executor.qnt          # keyed 幂等协议 + 非幂等写
     ui_interaction.qnt         # 前端浮层/焦点/退出确认
-    ui_turn.qnt                # 前端轮次/流式/队列/中止
-    ui_switch.qnt              # 前端会话切换 latest-wins
-  tla/                         # 预留：仅 liveness/fairness（当前无文件）
+    ui_turn.qnt                # 参数化 core + 安全实例 + liveness 实例（TURN-LIV1）
+    ui_switch.qnt              # 参数化 core + 安全实例 + liveness 实例（SWITCH-LIV1）
+  tla/                         # 不再手写：TLA+ 由 Quint temporal 编译生成，由 TLC 检查
 tests/
   formal/                      # L0：vitest + fast-check
     _helpers.ts
@@ -73,6 +98,7 @@ tests/
     ui-turn-protocol.invariants.test.ts
     ui-switch.invariants.test.ts
     ui-render.invariants.test.ts
+    liveness-specs.test.ts     # L2 活性规格结构不变量（不启动 JVM）
   refinement/                  # L1 回放（MBT driver）
     session_cas.mbt.test.ts
     session_lock.mbt.test.ts
@@ -85,27 +111,28 @@ docs/formal/
   invariant-registry.md        # 不变量/场景注册表（唯一真源）
 scripts/
   check-formal-registry.ts     # 注册表 ↔ spec ↔ vitest 标题 机械校验
-  formal-verify.ts             # Apalache 校验编排（nightly / 手动）
+  formal-verify.ts             # Apalache 安全 + TLC 活性 + 变异反例编排（nightly / 手动）
 .github/workflows/
   ci.yml                       # PR/push：typecheck、build、test、formal 检查
-  formal-verify.yml            # nightly + workflow_dispatch：quint verify（JDK 17）
+  formal-verify.yml            # nightly + workflow_dispatch：Apalache + TLC（JDK 21）
 ```
 
 ## 4. ID 约定与注册表
 
-- ID 格式：`<DOMAIN>-<SHORT>`，当前域：`CAS`（会话 CAS）、`LOCK`（会话锁）、
+- ID 格式：`<DOMAIN>-<SHORT>`，当前域：`CAS`（会话 CAS）、`LOCK`（会话锁，含 `LOCK-LIV1`）、
   `EXEC`（工具执行器）、`CTX`（上下文压缩）、`MEM`（记忆层与缺陷回归 `MEM-D1..D6`）、
-  `UI`（前端交互 `UI-U/T/S/R*`）。
+  `UI`（前端交互 `UI-U/T/S/R*`）、`TURN`（轮次活性 `TURN-LIV1`）、`SWITCH`（切换活性 `SWITCH-LIV1`）。
 - L1 模型内：不变量定义命名为 `inv_<property>`（或 `inv_L2_*` 等带子名），
-  场景测试命名为 `run <scenario>Test`（`quint test` 要求 `Test` 后缀）。
+  场景测试命名为 `run <scenario>Test`（`quint test` 要求 `Test` 后缀）；
+  L2 活性性质命名为 `temporal live_<property>`（注册表谓词名同样登记 `live_*`）。
 - L0 测试标题必须以 `SHORT` 开头或包含带边界的 `SHORT`（如 `A1 + A2：...`、`D5：...`），
   便于检索与机械校验。
 - 每条 ID 在 `docs/formal/invariant-registry.md` 登记六列：
   `ID | 语义 | 谓词名（Quint） | 模型文件 | vitest 用例 | 实现断言点`。
 - `scripts/check-formal-registry.ts`（`pnpm formal:registry`）强制：
   1. ID 唯一且域前缀合法；
-  2. 登记了模型文件的 ID，其谓词名必须是该 `.qnt` 中真实定义的 `inv_*` / `*Test`；
-  3. spec 中每个 `inv_*` 与 `*Test` 都必须被注册表收录（双向完整）；
+  2. 登记了模型文件的 ID，其谓词名必须是该 `.qnt` 中真实定义的 `inv_*` / `*Test` / `temporal live_*`；
+  3. spec 中每个 `inv_*`、`*Test` 与 `temporal live_*` 都必须被注册表收录（双向完整）；
   4. 登记的回放测试文件必须引用对应 spec 文件；
   5. 每条 ID 的 vitest 文件存在，且至少一个 L0 测试标题含该 `SHORT` ID。
 
@@ -132,9 +159,17 @@ scripts/
   - `getState()` 为同步接口：异步存储的驱动在每个 handler 末尾 `await refresh()` 缓存投影快照。
 - **时间与并发**：模型把一次调用抽象为一个原子 action；超时用桩工具真实触发 `TOOL_TIMEOUT`；
   MBT 测试给 vitest 60–240s 超时（每次 `quint run` 生成 trace 约 2–5s）。
+- **Quint 多模块与 TLC**：Quint CLI 不解析跨文件 `import`；参数化 core + 安全实例 + liveness 实例
+  必须放在同一个 `.qnt` 文件内，顶层实例模块与文件名同名（CLI 默认 main 按文件名取模块），
+  liveness 用 `--main <name>_liveness` 选择。`quint verify --backend tlc` 固定传 `-deadlock`，
+  所以 liveness 模块必须有总可用的 `stutter` 动作；`--tlc-config` 控制 `maxHeap/workers`。
+  Apalache 编译会在当前目录生成 `_apalache-out/`，已加入 `.gitignore`。
 - **Quint 语法（前端新增）**：集合元素抽取需写 `0.to(8).oneOf()`；Map 新键用 `Map.put`；
   Set 用 `union/exclude/contains`；布尔否定写 `not (cond)` 或 `x == false`，不能写裸 `not x`；
   action 参数不能带类型标注；`step` 顶层用 `nondet rid = ...; any { ... }`。
+- **多模块 ITF 变量名**：把状态机拆为参数化 core + 同名主模块后，`quint run --mbt` 生成的 ITF 状态
+  变量带 `<main>::<core>::` 前缀；`session_lock` / `ui_turn` / `ui_switch` 的 MBT 反序列化器通过
+  `field(r, name)` 兼容无前缀与带前缀两种键名，动作名（`mbt::actionTaken`）保持原样。
 - **前端 MBT 驱动**：`ui_interaction` 驱动真实 XState actor + `decideCtrlC`/`decideEscape`；
   `ui_turn` 驱动真实 `TurnGate`（`submit/acceptsEvent/abort/steer/finish`）；
   `ui_switch` 驱动真实 `LatestGate`（`issue/isCurrent`）。驱动只读实现可观测状态，
@@ -151,8 +186,9 @@ scripts/
 | `pnpm formal:run` | 六个模型短模拟 + 安全检查 `inv_*` |
 | `pnpm formal:replay` | `vitest run tests/refinement`：六个模型 trace 回放真实实现（MBT） |
 | `pnpm formal:l0` | `vitest run tests/formal`：后端 + 前端 L0 属性/渲染测试 |
-| `pnpm formal:check` | registry + typecheck + test + run + replay + l0 全部串联（PR 门禁） |
-| `pnpm formal:verify` | `quint verify`（Apalache）有界模型检验，需 JDK 17+；本地 JDK 11 不可用，走 nightly/手动 |
+| `pnpm formal:check` | registry + typecheck + test + run + replay + l0 全部串联（PR 门禁，不需要 JDK） |
+| `pnpm formal:liveness` | 仅运行 `quint verify --backend tlc` 的三条活性 + 变异反例自检，需 JDK 21 |
+| `pnpm formal:verify` | Apalache 有界安全验证 + TLC 活性/公平性验证 + 变异反例自检，需 JDK 21，走 nightly/手动 |
 
 ## 7. CI 策略
 
@@ -163,17 +199,19 @@ scripts/
     Quint 已锁定在 devDependencies，无需额外 action）。
 - **Nightly + 手动（`.github/workflows/formal-verify.yml`）**
   - `schedule`（每日 UTC 18:00）+ `workflow_dispatch`。
-  - 安装 Temurin JDK 17（Apalache 0.62.4 需要），运行 `pnpm formal:verify`，
-    失败时上传 `.formal-out/*.itf.json` 反例 artifact。
-- **本机限制**：当前开发机只有 Java 11，`quint verify` 会因 Apalache 的 JVM 选项失败，
-  因此 verify 不在 PR 门禁中，只在 nightly 运行。
+  - 安装 Temurin JDK 21（Apalache 0.62.4 与 TLC backend 需要），运行 `pnpm formal:verify`，
+    失败时上传 `.formal-out/*.itf.json` 反例与 `.formal-out/mutants/*.log` 变异日志 artifact。
+- **JDK 版本要求**：Apalache 0.62.4 的 class 文件版本为 65（Java 21）；JDK 17 会报
+  `UnsupportedClassVersionError`。verify/liveness 不在 PR 门禁中（避免每个 PR 启动 JVM），
+  由 nightly/手动 workflow 执行；本地需显式设置 `JAVA_HOME` 指向 JDK 21。
 
 ## 8. 新增不变量/模型的接入清单
 
-1. 在 `spec/quint/<model>.qnt` 增加 `val inv_*` 或 `run *Test`，并跑通
-   `quint typecheck` / `quint test` / `quint run --invariants ...`。
+1. 在 `spec/quint/<model>.qnt` 增加 `val inv_*`、`run *Test` 或 `temporal live_*`，并跑通
+   `quint typecheck` / `quint test` / `quint run --invariants ...`；活性另跑
+   `quint verify --main <name>_liveness --backend tlc --temporal ...` 并补变异自检。
 2. 若涉及真实实现，在 `tests/refinement/<model>.mbt.test.ts` 增加 action handler 与状态投影；
    保持驱动与模型解耦（驱动只读实现可观测状态）。
-3. 在 `invariant-registry.md` 登记 ID（六列），并在 L0 测试标题写入 `SHORT` ID（如适用）。
-4. 运行 `pnpm formal:check` 与全量 `pnpm test`。
-5. 若新增 Quint 文件，同步更新 `package.json` 的 `formal:*` 脚本与 `formal:verify` 编排脚本。
+3. 在 `invariant-registry.md` 登记 ID（六列，活性登记 `live_*` 谓词），并在 L0 测试标题写入 `SHORT` ID（如适用）。
+4. 运行 `pnpm formal:check` 与全量 `pnpm test`；涉及活性/模型检验时运行 `pnpm formal:liveness` / `pnpm formal:verify`（JDK 21）。
+5. 若新增 Quint 文件或 liveness 模块，同步更新 `package.json` 的 `formal:*` 脚本、`scripts/formal-verify.ts`、`formal-verify.yml` 与本文件。

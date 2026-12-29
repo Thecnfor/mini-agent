@@ -180,25 +180,35 @@ function makeDriver(seen: Set<string>) {
   );
 }
 
+/** Quint 的 import 模块会给状态变量加 `<main>::<core>::` 前缀；兼容未加前缀与带前缀两种形态。 */
+function field(r: Record<string, unknown>, name: string): unknown {
+  if (name in r) return r[name];
+  const suffix = `::${name}`;
+  for (const [key, value] of Object.entries(r)) {
+    if (key.endsWith(suffix)) return value;
+  }
+  return undefined;
+}
+
 function deserializeState(raw: unknown): TurnState {
   const r = raw as Record<string, unknown>;
   return {
-    nextReqId: Number(r.nextReqId),
-    nextPrompt: Number(r.nextPrompt),
-    activeId: Number(r.activeId),
-    activePrompt: Number(r.activePrompt),
-    abortedActive: Boolean(r.abortedActive),
-    queue: toNums(r.queue),
-    started: toNums(r.started),
-    completed: toNums(r.completed),
-    abortedPrompts: toNums(r.abortedPrompts),
-    steered: toNums(r.steered),
-    dropped: toNums(r.dropped),
-    submitted: toNums(r.submitted),
-    liveOwner: Number(r.liveOwner),
-    acceptedEvents: Number(r.acceptedEvents),
-    staleAttempts: Number(r.staleAttempts),
-    appliedStale: Number(r.appliedStale),
+    nextReqId: Number(field(r, 'nextReqId')),
+    nextPrompt: Number(field(r, 'nextPrompt')),
+    activeId: Number(field(r, 'activeId')),
+    activePrompt: Number(field(r, 'activePrompt')),
+    abortedActive: Boolean(field(r, 'abortedActive')),
+    queue: toNums(field(r, 'queue')),
+    started: toNums(field(r, 'started')),
+    completed: toNums(field(r, 'completed')),
+    abortedPrompts: toNums(field(r, 'abortedPrompts')),
+    steered: toNums(field(r, 'steered')),
+    dropped: toNums(field(r, 'dropped')),
+    submitted: toNums(field(r, 'submitted')),
+    liveOwner: Number(field(r, 'liveOwner')),
+    acceptedEvents: Number(field(r, 'acceptedEvents')),
+    staleAttempts: Number(field(r, 'staleAttempts')),
+    appliedStale: Number(field(r, 'appliedStale')),
   };
 }
 
